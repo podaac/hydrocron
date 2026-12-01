@@ -13,6 +13,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 ### Security
 
+## [1.12.0]
+
+### Added
+    - Issue 281 - Hydrocron listed as a CMR service for `SWOT_L2_HR_LakeSP_D`
+### Changed
+    - Issue 255 - Updated `node_fields` docs with production examples and tips
+    - Issue 281 - Docs: Version 2.0 retirement notice, reach fields list, and 410 / 503 / 500 response codes
+    - Issue 281 - Collection / feature mismatch returns a clear 400 instead of "Feature ID not found"
+    - Issue 345 - Unexpected errors return 500 with a request ID, without internal detail
+    - Issue 345 - DynamoDB throttling returns 503
+    - Issue 345 - Error messages are JSON-escaped; one log line per response with `http_code` and `code`
+### Deprecated
+### Removed
+    - Issue 281 - Version 2.0 node and lake data retired (HTTP 410); Version 2.0 reaches serve only SoS, ID, time and SWORD fields
+### Fixed
+    - Issue 281 - Local Docker healthcheck uses a Version D reach
+    - Issue 345 - Lambda runtime errors could return HTTP 200; they now return 500
+### Security
+    - Removed the AWS base image's unused pip (#418)
+
 ## [1.11.0]
 
 ### Added
