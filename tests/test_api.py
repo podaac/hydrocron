@@ -32,7 +32,7 @@ def test_timeseries_lambda_handler_json_reach(hydrocron_api):
             "end_time": "2023-06-23T00:00:00Z",
             "output": "geojson",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid"
+            "fields": "reach_id,time_str,sword_version,collection_shortname"
         },
         "headers": {
             "User-Agent": "curl/8.4.0",
@@ -132,7 +132,7 @@ def test_timeseries_lambda_handler_csv(hydrocron_api):
             "end_time": "2023-06-23T00:00:00Z",
             "output": "csv",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid,geometry"
+            "fields": "reach_id,time_str,sword_version,collection_shortname,geometry"
         },
         "headers": {
             "User-Agent": "curl/8.4.0",
@@ -679,7 +679,7 @@ def test_timeseries_lambda_handler_geojson_accept(hydrocron_api):
             "start_time": "2023-06-04T00:00:00Z",
             "end_time": "2023-06-23T00:00:00Z",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid",
+            "fields": "reach_id,time_str,sword_version,collection_shortname",
             "compact": "false"
         },
         "headers": {
@@ -716,7 +716,7 @@ def test_timeseries_lambda_handler_csv_accept(hydrocron_api):
             "start_time": "2023-06-04T00:00:00Z",
             "end_time": "2023-06-23T00:00:00Z",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid,geometry"
+            "fields": "reach_id,time_str,sword_version,collection_shortname,geometry"
         },
         "headers": {
             "User-Agent": "curl/8.4.0",
@@ -782,7 +782,7 @@ def test_timeseries_lambda_handler_json_no_output(hydrocron_api):
             "start_time": "2023-06-04T00:00:00Z",
             "end_time": "2023-06-23T00:00:00Z",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid"
+            "fields": "reach_id,time_str,sword_version,collection_shortname"
         },
         "headers": {
             "User-Agent": "curl/8.4.0",
@@ -816,7 +816,7 @@ def test_timeseries_lambda_handler_json_multi_accept(hydrocron_api):
             "start_time": "2023-06-04T00:00:00Z",
             "end_time": "2023-06-23T00:00:00Z",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid"
+            "fields": "reach_id,time_str,sword_version,collection_shortname"
         },
         "headers": {
             "User-Agent": "curl/8.4.0",
@@ -906,7 +906,7 @@ def test_timeseries_lambda_handler_json_compact(hydrocron_api):
             "end_time": "2023-06-23T00:00:00Z",
             "output": "geojson",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid",
+            "fields": "reach_id,time_str,sword_version,collection_shortname",
             "compact": "true"
         },
         "headers": {
@@ -941,7 +941,7 @@ def test_timeseries_lambda_handler_geojson_accept_compact(hydrocron_api):
             "start_time": "2023-06-04T00:00:00Z",
             "end_time": "2023-06-23T00:00:00Z",
             "collection_name": "SWOT_L2_HR_RiverSP_2.0",
-            "fields": "reach_id,time_str,sword_version,collection_shortname,crid",
+            "fields": "reach_id,time_str,sword_version,collection_shortname",
         },
         "headers": {
             "User-Agent": "curl/8.4.0",
