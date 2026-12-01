@@ -31,20 +31,20 @@ Retired on December 1, 2026 (return HTTP 410; use the Version D name instead):
 (version-2-0-reach-fields)=
 ## Version 2.0 reach fields
 
-Version 2.0 reaches serve only the SoS Discharge fields and the fields below (IDs, times, pass and granule details, geometry, SWORD topology and SWORD prior fields). Units come with each field. Requesting any other reach field with a Version 2.0 collection returns HTTP 410, listing the fields no longer served; use `collection_name=SWOT_L2_HR_RiverSP_D` for them. An unknown field name still returns HTTP 400.
+Version 2.0 reaches serve only the SoS Discharge fields and the fields below (IDs, times, granule details, geometry, SWORD topology and SWORD prior fields). Units come with each field. Requesting any other reach field with a Version 2.0 collection returns HTTP 410, listing the fields no longer served; use `collection_name=SWOT_L2_HR_RiverSP_D` for them. An unknown field name still returns HTTP 400.
 
 ```
-'reach_id', 'time', 'time_tai', 'time_str', 'p_lat', 'p_lon', 'river_name',
+'reach_id', 'time', 'time_str', 'p_lat', 'p_lon', 'river_name',
 'sos_consensus_q', 'sos_hivdi_q', 'sos_metroman_q', 'sos_momma_q',
 'sos_sad_q', 'sos_sic4dvar_q', 'sos_lakeflow_q', 'swot_discharge_reanalysis',
-'range_start_time', 'range_end_time', 'cycle_id', 'pass_id', 'continent_id', 'crid',
+'range_start_time', 'range_end_time', 'continent_id',
 'sword_version', 'collection_shortname', 'collection_version', 'granuleUR', 'ingest_time',
 'geometry', 'rch_id_up', 'rch_id_dn', 'n_reach_up', 'n_reach_dn',
-'p_maf', 'p_length', 'p_dist_out', 'p_width', 'p_wse', 'p_n_nodes', 'p_dam_id',
-'p_wse_var', 'p_wid_var', 'p_n_ch_max', 'p_n_ch_mod', 'p_low_slp'
+'p_maf', 'p_length', 'p_dist_out', 'p_dam_id',
+'p_n_ch_max', 'p_n_ch_mod', 'p_low_slp'
 ```
 
-The `p_*` fields are static values from the SWORD prior river database, not SWOT measurements: `p_wse` and `p_width` are not the measured `wse` and `width`.
+The `p_*` fields are static values from the SWORD prior river database, not SWOT measurements. The cycle, pass and CRID of each row are part of its `granuleUR` file name.
 
 ## SWORD Version and Feature ID Compatibility
 
@@ -81,4 +81,4 @@ For example, here we request feature=Reach with feature_id=78340600051 (a reach 
 
 The CRID indicates the version of the processing software that was used to generate the data. When data is first delivered to PO.DAAC and ingested into the archive, the CRID will be the forward-streaming version. If that data is later reprocessed, the CRID will be updated to indicate the reprocessing version. Hydrocron only keeps one version of a given observation at a time. If the data has been reprocessed, it will overwrite the earlier forward-streaming version with the reprocessed version.
 
-Note that you cannot query by CRID, but you can return it as a field in the request and see which CRID was used to process the data that is being returned.
+Note that you cannot query by CRID, but you can return it as a field in the request and see which CRID was used to process the data that is being returned. Version 2.0 reaches don't serve `crid`; the CRID is part of the `granuleUR` file name.
