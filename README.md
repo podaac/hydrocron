@@ -79,7 +79,7 @@ The local API Gateway on port 8080 accepts GET requests just like the deployed A
 http://localhost:8080/timeseries?feature=Reach&feature_id=71224100223&start_time=2023-06-04T00:00:00Z&end_time=2023-06-23T00:00:00Z&output=csv&collection_name=SWOT_L2_HR_RiverSP_2.0&fields=reach_id,time_str,p_lat,p_lon
 ```
 
-Version 2.0 reaches serve only the SoS, ID, time and SWORD fields; a field such as `wse` with a 2.0 collection returns a 410.
+Version 2.0 reaches serve only the SoS, ID, time and some SWORD fields; a field such as `wse` with a 2.0 collection returns an HTTP 410 (Gone) error.
 
 ```
 http://localhost:8080/timeseries?feature=Node&feature_id=31241400580011&start_time=2026-02-01T00:00:00Z&end_time=2026-02-28T00:00:00Z&output=csv&collection_name=SWOT_L2_HR_RiverSP_D&fields=node_id,time_str,wse,wse_sm,wse_sm_u,wse_sm_q

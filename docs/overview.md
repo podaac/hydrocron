@@ -16,11 +16,11 @@ Hydrocron does not currently support Unassigned rivers and lakes.
 
 Hydrocron currently includes data from these datasets:
 
-- Reach and node shapefiles from the Level 2 KaRIn high rate river single pass vector product (L2_HR_RiverSP)
-- PLD-oriented shapefiles from the Level 2 KaRIn high rate lake single pass vector product (L2_HR_LakeSP)
+- Reach and node shapefiles from the Level 2 KaRIn high rate river single pass vector product (SWOT_L2_HR_RiverSP_D)
+- PLD-oriented shapefiles from the Level 2 KaRIn high rate lake single pass vector product (SWOT_L2_HR_LakeSP_D)
 - River reach discharge from the SWOT Level 4 Sword of Science (SoS) River Discharge Products, Version 3 (SWOT_L4_HR_DAWG_SOS_DISCHARGE_V3)
 
-These SoS discharge fields are added to river **reach** data only and are available only for the Version 2.0 river collection. Version 2.0 reaches serve only the SoS fields and the [Version 2.0 reach fields](#version-2-0-reach-fields) (IDs, times, SWORD fields); Version 2.0 nodes and lakes are retired. See the [discharge guide](user-guide/discharge.md) for details.
+The Level 4 SoS Discharge (Version 3) fields are available only on river reaches in the Version 2.0 collection (SWORD v16). As of December 1, 2026, Version 2.0 reaches serve only the [Version 2.0 reach fields](#version-2-0-reach-fields) (reach ID, SoS Discharge, times, some SWORD fields); Version 2.0 node and lake data are retired. See the [discharge guide](user-guide/discharge.md) for details.
 
 See this NASA Earthdata [page](https://www.earthdata.nasa.gov/data/platforms/space-based-platforms/swot/data-access-tools) for more information on SWOT datasets.
 
@@ -28,7 +28,7 @@ See this NASA Earthdata [page](https://www.earthdata.nasa.gov/data/platforms/spa
 
 Data return size is limited to **6 MB**. If your query response is larger than this a 413 error will be returned.
 
-Requests for a reach together with its nodes ([](#node_fields)) are also limited to **25,000 node rows** in the requested time range; above that a 413 error is returned. Reduce the time range to fit.
+Requests for a reach together with its nodes ([`node_fields`](#node_fields)) are also limited to **25,000 node rows** in the requested time range; above that a 413 error is returned. Reduce the time range to fit.
 
 **For Lake data:** Due to the size of the original polygon in the lake (L2_HR_LakeSP) shapefiles, we are only returning the calculated center point of the lake. This is to facilitate conformance with the GeoJSON specification and center points should not be considered accurate.
 
