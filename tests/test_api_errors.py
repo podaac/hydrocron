@@ -264,9 +264,9 @@ def test_alias_of_retired_field_returns_410(timeseries, monkeypatch):
 
 
 def test_reach_2_0_fields_allowed(timeseries):
-    """All 43 kept fields (incl. the swot_discharge_reanalysis alias) pass on 2.0 reaches; all are known reach fields."""
+    """All 34 kept fields (incl. the swot_discharge_reanalysis alias) pass on 2.0 reaches; all are known reach fields."""
     fields = timeseries.constants.REACH_2_0_FIELDS
-    assert len(fields) == len(set(fields)) == 43
+    assert len(fields) == len(set(fields)) == 34
     assert set(fields) <= set(timeseries.constants.REACH_ALL_COLUMNS)
     assert 'swot_discharge_reanalysis' in fields
 

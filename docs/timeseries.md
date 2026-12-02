@@ -122,7 +122,7 @@ Use `output` only with no Accept header, `*/*`, or `application/json`. Setting `
 
 Custom filename for the downloaded CSV file. Only used when `output=csv_file`. If not provided, a default filename is generated in the format: `hydrocron_{feature}_{feature_id}_{start_date}_{end_date}.csv`
 
-For reach and node requests ([](#node_fields)), the default is `hydrocron_Reach_nodes_{feature_id}_{start_date}_{end_date}.csv`.
+For reach and node requests ([`node_fields`](#node_fields)), the default is `hydrocron_Reach_nodes_{feature_id}_{start_date}_{end_date}.csv`.
 
 The filename is sanitized to only allow safe characters (`a-z`, `A-Z`, `0-9`, `_`, `-`, `.`). If the filename does not end with `.csv`, the extension is appended automatically. Maximum length is 200 characters.
 
@@ -144,13 +144,11 @@ The name of the collection to query. Allows users to request data from a specifi
 | `SWOT_L2_HR_RiverSP_node_D` | D | Nodes only |
 | `SWOT_L2_HR_LakeSP_D` | D (default) | Lake data |
 | `SWOT_L2_HR_LakeSP_prior_D` | D | Prior lakes only |
-| `SWOT_L2_HR_RiverSP_2.0` | 2.0 | Reaches only, [Version 2.0 reach fields](#version-2-0-reach-fields) (SoS discharge, IDs, times, SWORD fields). Nodes retired (410) |
+| `SWOT_L2_HR_RiverSP_2.0` | 2.0 | Reaches only, [Version 2.0 reach fields](#version-2-0-reach-fields) (reach ID, SoS Discharge, times, some SWORD fields). Nodes retired (returns HTTP 410) |
 | `SWOT_L2_HR_RiverSP_reach_2.0` | 2.0 | Same as `SWOT_L2_HR_RiverSP_2.0` |
-| `SWOT_L2_HR_RiverSP_node_2.0` | 2.0 | Retired (410) |
-| `SWOT_L2_HR_LakeSP_2.0` | 2.0 | Retired (410) |
-| `SWOT_L2_HR_LakeSP_prior_2.0` | 2.0 | Retired (410) |
-
-SoS discharge fields (`sos_consensus_q`, `sos_hivdi_q`, etc.) are only available on river reaches in the Version 2.0 collection. To request them, set `collection_name=SWOT_L2_HR_RiverSP_2.0`, with only the [Version 2.0 reach fields](#version-2-0-reach-fields). See the [discharge guide](user-guide/discharge.md) for details.
+| `SWOT_L2_HR_RiverSP_node_2.0` | 2.0 | Retired (returns HTTP 410) |
+| `SWOT_L2_HR_LakeSP_2.0` | 2.0 | Retired (returns HTTP 410) |
+| `SWOT_L2_HR_LakeSP_prior_2.0` | 2.0 | Retired (returns HTTP 410) |
 
 (fields)=
 ### fields : string, required: yes
@@ -161,19 +159,20 @@ This is specified in the form of a comma separated list: `fields=reach_id,time_s
 
 Hydrocron includes additional fields beyond the source data shapefile attributes, including units fields on measurements, cycle and pass information, SWORD and PLD (prior river and lake database names), and collection versions. **NOTE: Units are always returned for fields that have corresponding units stored in Hydrocron, they do not need to be requested.** The complete list of input fields that are available through Hydrocron are described in the [](#fields-detail) section.
 
-River reaches in the Version 2.0 collection also expose SoS discharge fields (`sos_consensus_q`, `sos_hivdi_q`, `sos_metroman_q`, `sos_momma_q`, `sos_sad_q`, `sos_sic4dvar_q`, `sos_lakeflow_q`, and `swot_discharge_reanalysis`). These require `collection_name=SWOT_L2_HR_RiverSP_2.0`, where only the [Version 2.0 reach fields](#version-2-0-reach-fields) are served. See the [discharge guide](user-guide/discharge.md) for details.
+SoS Discharge fields are served only on Version 2.0 reaches: use `feature=Reach` and `collection_name=SWOT_L2_HR_RiverSP_2.0`, which serves only the [Version 2.0 reach fields](#version-2-0-reach-fields). See the [discharge guide](user-guide/discharge.md).
 
 (node_fields)=
 ### node_fields : string, required: no
 
 Return a reach **and all of its nodes** in one request. Only valid with `feature=Reach`.
 
-When `node_fields` is present, the response contains the reach's time series and the time series of every node on that reach. [](#fields) sets the reach columns and `node_fields` sets the node columns, in the same comma separated form: `node_fields=node_id,time_str,wse,node_q`
+When `node_fields` is present, the response contains the reach's time series and the time series of every node on that reach. [`fields`](#fields) sets the reach columns and `node_fields` sets the node columns, in the same comma separated form: `node_fields=node_id,time_str,wse,node_q`
 
-- Valid node fields are listed in the [](#fields-detail) section. Units are returned automatically, as with [](#fields).
-- Nodes come from the same collection version as the reach ([](#collection_name)). Version D only: `node_fields` with a Version 2.0 collection returns a 410.
-- A 400 is returned if `node_fields` is used with `feature=Node` or `feature=PriorLake`, is empty, or contains a field that is not a node field.
-- A 413 is returned if the reach has more than 25,000 node rows in the requested time range. Reduce the time range.
+- Valid node fields are listed in the [](#fields-detail) section. Units are returned automatically, as with [`fields`](#fields).
+- Nodes come from the same collection version as the reach ([`collection_name`](#collection_name)), so `node_fields` works with Version D only.
+- An HTTP 400 (Bad Request) error is returned if `node_fields` is used with `feature=Node` or `feature=PriorLake`, is empty, or contains a field that is not a node field.
+- An HTTP 410 (Gone) error is returned if `node_fields` is used with a Version 2.0 collection.
+- An HTTP 413 (Payload Too Large) error is returned if the reach has more than 25,000 node rows in the requested time range. Reduce the time range.
 - Responses are also limited to 6 MB, which GeoJSON often reaches well before 25,000 rows. For long time ranges use CSV and request only the fields you need. The 413 message says which limit was hit.
 
 See [](#reach-and-node-responses) for the response layout.
@@ -453,15 +452,15 @@ Excel reformats long numbers when it opens a CSV. For example, 14-digit `node_id
 (reach-and-node-responses)=
 ### Reach and node responses
 
-When [](#node_fields) is present, every response format (JSON, GeoJSON, CSV, CSV file download) holds both the reach and its nodes. In GeoJSON, "rows" below means Features and "columns" means properties.
+When [`node_fields`](#node_fields) is present, every response format (JSON, GeoJSON, CSV, CSV file download) holds both the reach and its nodes. In GeoJSON, "rows" below means Features and "columns" means properties.
 
 - **Rows:** reach rows first, then node rows in `node_id` order. Each node's rows are in time order.
-- **Added columns:** every row starts with `feature_type`, `reach_id` and `node_id` (node rows), even if not requested. `feature_type` is `Reach` or `Node` (the same values as the [](#feature) parameter).
-- **Column order:** `feature_type`, `reach_id`, `node_id`, then the requested [](#fields), then any new fields from [](#node_fields), then units. A field in both lists appears once.
+- **Added columns:** every row starts with `feature_type`, `reach_id` and `node_id` (node rows), even if not requested. `feature_type` is `Reach` or `Node` (the same values as the [`feature`](#feature) parameter).
+- **Column order:** `feature_type`, `reach_id`, `node_id`, then the requested [`fields`](#fields), then any new fields from [`node_fields`](#node_fields), then units. A field in both lists appears once.
 - **Empty CSV columns:** CSV has one header for all rows, so a column that doesn't apply to a row's feature type is **empty** (e.g. `node_id` and `node_q` on the reach row, `slope` on node rows). Real missing values still use the fill value `-999999999999.0`.
 - **Units:** unit columns come from the rows returned. In CSV, if only the reach or only nodes have data, the other feature type's requested fields still appear (empty), but their unit columns may not.
 - **Unobserved nodes** are included with `time_str` of `no_data` and fill values, the same as `feature=Node` requests.
-- **Geometry:** GeoJSON always includes it — a LineString for the reach and a Point for each node. CSV includes it only if `geometry` is requested (in [](#fields) for reach rows, in [](#node_fields) for node rows).
+- **Geometry:** GeoJSON always includes it — a LineString for the reach and a Point for each node. CSV includes it only if `geometry` is requested (in [`fields`](#fields) for reach rows, in [`node_fields`](#node_fields) for node rows).
 - **Compact:** `compact=true` returns one Feature for the reach and one for each node, each with its values as lists.
 - **`hits`:** the total number of reach and node rows, before compaction.
 - If only the reach or only nodes have data in the time range, that data is returned. A 400 is returned only if neither has data.
@@ -541,12 +540,12 @@ Example compact GeoJSON response for the same request with `Accept: application/
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 200     | Request has succeeded and response has been returned to the user.                                                                                                           |
 | 400*    | 'Bad Request': This indicates that the end user entered the parameters incorrectly in their query or time series data could not be located for the feature ID. The API attempts to send a response as to which parameter was incorrect. |
-| 410     | 'Gone': The requested Version 2.0 data has been retired: a Version 2.0 node or lake collection, `feature=Node` or [](#node_fields) with a Version 2.0 river collection, or a reach field that is not a [Version 2.0 reach field](#version-2-0-reach-fields). The message names the collection to use instead. |
-| 413     | 'Payload Too Large': The user attempted to retrieve a response that was too large. This is triggered for queries that exceed 6mb, and for [](#node_fields) requests where the reach has more than 25,000 node rows in the time range. |
+| 410     | 'Gone': The requested Version 2.0 data has been retired: a Version 2.0 node or lake collection, `feature=Node` or [`node_fields`](#node_fields) with a Version 2.0 river collection, or a reach field that is not in the [Version 2.0 reach fields](#version-2-0-reach-fields). The message names the collection to use instead. |
+| 413     | 'Payload Too Large': The user attempted to retrieve a response that was too large. This is triggered for queries that exceed 6mb, and for [`node_fields`](#node_fields) requests where the reach has more than 25,000 node rows in the time range. |
 | 415     | 'Unsupported Media Type': The user sends an invalid `Accept` header.                                                                                                        |
 | 500     | 'Internal Server Error': Internal API error. The message includes a request ID; please include it when you report the error on [GitHub](https://github.com/podaac/hydrocron/issues). |
 | 503     | 'Service Unavailable': The service is busy. Retry in a few seconds.                                                                                                        |
-| 504     | 'Gateway Timeout': The request took longer than 29 seconds. This can happen with [](#node_fields) requests that ask for many fields over a long time range. Reduce the time range or the number of fields. |
+| 504     | 'Gateway Timeout': The request took longer than 29 seconds. This can happen with [`node_fields`](#node_fields) requests that ask for many fields over a long time range. Reduce the time range or the number of fields. |
 
 *The 400 code is also currently returned for queries where no time series data could be located for the request specified feature ID. The message returned with the response indicates this and it can be helpful to adjust the date ranges you are searching.
 
