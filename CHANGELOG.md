@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
     - Issue 255 - Updated `node_fields` docs with production examples and tips
     - Issue 281 - Docs: Version 2.0 retirement notice, reach fields list, and 410 / 503 / 500 response codes
+    - Issue 281 - Docs: Version 2.0 wording after release (intro SoS Discharge note, consistent terms), example request with all Version 2.0 reach fields
     - Issue 281 - Collection / feature mismatch returns a clear 400 instead of "Feature ID not found"
     - Issue 345 - Unexpected errors return 500 with a request ID, without internal detail
     - Issue 345 - DynamoDB throttling returns 503

@@ -1,18 +1,18 @@
 (fields-detail)=
 # Fields
 
-Hydrocron will return every field that is available in the archived source data. For SWOT River and Lake data products, these fields are the attributes that are available in the shapefiles.  For SWOT Level 4 Sos River Dishcarge data products, these fields are the time-varying variables available in the netCDFs.
+Hydrocron will return every field that is available in the archived source data. For SWOT River and Lake data products, these fields are the attributes that are available in the shapefiles. For SWOT Level 4 SoS River Discharge data products, these fields are the time-varying variables available in the netCDFs.
 
 In addition to the shapefile attributes, some additional fields are available through Hydrocron that are pulled from other locations such as the shapefile metadata (xml) and the filename. These include things like the cycle and pass numbers, CRID, granule name, continent ID, units, collection name, etc.
 
-The [](#fields) parameter is required, and you must list every field that you want to return in a comma-separated list, with no spaces. Units are a special case in that they will be automatically returned for any fields you request that have units attached. You do not need to explicitly list the units fields separately.
+The [`fields`](#fields) parameter is required, and you must list every field that you want to return in a comma-separated list, with no spaces. Units are a special case in that they will be automatically returned for any fields you request that have units attached. You do not need to explicitly list the units fields separately.
 
 We strongly recommend returning and using the quality flags on the fields that have them to avoid degraded observations.
 
-The full list of currently supported fields for each feature type is below. For full descriptions of what these fields are and how to use them, see the SWOT Product Description Documents on the Earthdata collection landing pages for [Rivers](https://www.earthdata.nasa.gov/data/catalog/pocloud-swot-l2-hr-riversp-d-d) and [Lakes](https://www.earthdata.nasa.gov/data/catalog/pocloud-swot-l2-hr-lakesp-d-d). River reaches also include discharge fields from the SoS Discharge collection; for descriptions, see the SWOT Confluence User Guide on the [SWOT Level 4 Sword of Science River Discharge Products, Version 3](https://doi.org/10.5067/SWOT-SOS-RD3) page.
+The full list of currently supported fields for each feature type is below. For full descriptions of what these fields are and how to use them, see the SWOT Product Description Documents on the Earthdata collection landing pages for [Rivers](https://www.earthdata.nasa.gov/data/catalog/pocloud-swot-l2-hr-riversp-d-d) and [Lakes](https://www.earthdata.nasa.gov/data/catalog/pocloud-swot-l2-hr-lakesp-d-d). Version 2.0 river reaches also include discharge fields from the SoS Discharge collection; for descriptions, see the SWOT Confluence User Guide on the [SWOT Level 4 Sword of Science River Discharge Products, Version 3](https://doi.org/10.5067/SWOT-SOS-RD3) page.
 
 :::{note} Version 2.0
-Node and lake fields are served for Version D only. Version 2.0 reaches serve only the [Version 2.0 reach fields](#version-2-0-reach-fields); other reach fields return HTTP 410 with a Version 2.0 collection.
+Only the Level 4 SoS Discharge (Version 3) fields and metadata fields such as those related to the SWORD reaches are still available from Version 2.0 (see [Version 2.0 reach fields](#version-2-0-reach-fields)). Access to all other Version 2.0 fields (node, lake, and reach observations) was retired on December 1, 2026, and will return an HTTP 410 (Gone) error. All lake, reach, and node fields for Level 2 Version D continue to be available.
 :::
 
 Occasionally new fields may be added to the SWOT data products. If there are fields you find in the SWOT shapefiles that are not returned from Hydrocron, please open an issue on the [Hydrocron GitHub repository](https://github.com/podaac/hydrocron/issues).
@@ -78,7 +78,7 @@ Occasionally new fields may be added to the SWOT data products. If there are fie
 ```
 
 :::{note} Node fields with a reach request
-The node fields are also the valid values for the [](#node_fields) parameter, used to return a reach together with all of its nodes. `wse_sm`, `wse_sm_u`, `wse_sm_q` and `wse_sm_q_b` are Version D only.
+These node fields are the valid values for the [`node_fields`](#node_fields) parameter, which returns a reach together with all of its nodes. See the [example](../examples.md#get-time-series-csv-for-river-reach-and-its-nodes).
 :::
 
 **Lake fields**
