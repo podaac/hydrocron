@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+    - Test suite: `restore_items` fixture so tests that must modify the shared seeded tables can put them back
 ### Changed
+    - Test suite performance: the API test DynamoDB tables are created and seeded once per session instead of once per test (~10s per test of setup), and seeded with `batch_writer` instead of one `put_item` per item
+    - Test suite: `hydrocron_dynamo_table` and the track-ingest fixture now only drop their own tables
 ### Deprecated
 ### Removed
 ### Fixed

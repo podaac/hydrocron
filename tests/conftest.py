@@ -186,11 +186,44 @@ def create_tables(dynamo_db, table_name, feature_id, non_key_atts, reach_index=F
     )
 
 
+def _put_all(hydro_table, items):
+    """Bulk-load items into a table with batch_writer (much faster than put_item per item)."""
+    with hydro_table.table.batch_writer(
+            overwrite_by_pkeys=[hydro_table.partition_key_name, hydro_table.sort_key_name]) as writer:
+        for item in items:
+            writer.put_item(Item=item)
+
+
 @pytest.fixture()
-def hydrocron_dynamo_instance(request, dynamo_test_proc):
+def restore_items():
     """
-    Set up a connection to a local dynamodb instance and
-    create a table for testing
+    Snapshot items for the given keys of a (session-shared) table and put them back
+    on teardown. Usage: ``restore_items(table, [{'reach_id': ..., 'range_start_time': ...}])``.
+    """
+    saved = []
+
+    def _snapshot(table, keys):
+        for key in keys:
+            item = table.get_item(Key=key).get('Item')
+            saved.append((table, key, item))
+
+    yield _snapshot
+    for table, key, item in saved:
+        if item is None:
+            table.delete_item(Key=key)
+        else:
+            table.put_item(Item=item)
+
+
+@pytest.fixture(scope="session")
+def hydrocron_dynamo_instance(dynamo_test_proc):
+    """
+    Set up a connection to a local dynamodb instance and create and seed the
+    API test tables ONCE per test session (seeding is the dominant test cost).
+
+    The tables are shared, so tests must treat them as read-only. A test that
+    has to modify seeded data must restore it afterwards (see the
+    ``restore_items`` fixture).
     """
     dynamo_db = boto3.resource(
         "dynamodb",
@@ -250,8 +283,7 @@ def hydrocron_dynamo_instance(request, dynamo_test_proc):
         TEST_SHAPEFILE_PATH_REACH,
         obscure_data=False,
         columns=constants.REACH_DATA_COLUMNS)
-    for item_attrs in reach_items[:10]:  # Limit to 10 records for test speed (target reach_id at index 2)
-        reach_hydro_table.add_data(**item_attrs)
+    _put_all(reach_hydro_table, reach_items[:10])
 
     # load lake table
     lake_hydro_table = HydrocronTable(dynamo_db, constants.API_TEST_PLAKE_TABLE_NAME)
@@ -259,8 +291,7 @@ def hydrocron_dynamo_instance(request, dynamo_test_proc):
         TEST_SHAPEFILE_PATH_LAKE,
         obscure_data=False,
         columns=constants.PRIOR_LAKE_DATA_COLUMNS)
-    for item_attrs in lake_items[:1602]:  # Limit to 1602 records for test speed (target lake_id at index 1601)
-        lake_hydro_table.add_data(**item_attrs)
+    _put_all(lake_hydro_table, lake_items[:1602])
 
     # load node table (2.0) - limited to 110 records for test speed
     node_2_hydro_table = HydrocronTable(dynamo_db, constants.API_TEST_NODE_TABLE_NAME)
@@ -268,8 +299,7 @@ def hydrocron_dynamo_instance(request, dynamo_test_proc):
         TEST_SHAPEFILE_PATH_NODE,
         obscure_data=False,
         columns=constants.NODE_DATA_COLUMNS)
-    for item_attrs in node_2_items[:110]:
-        node_2_hydro_table.add_data(**item_attrs)
+    _put_all(node_2_hydro_table, node_2_items[:110])
 
     # load reach table (Version D)
     reach_d_hydro_table = HydrocronTable(dynamo_db, constants.API_TEST_REACH_TABLE_NAME_D)
@@ -277,8 +307,7 @@ def hydrocron_dynamo_instance(request, dynamo_test_proc):
         TEST_SHAPEFILE_PATH_REACH_VERSION_D,
         obscure_data=False,
         columns=constants.REACH_DATA_COLUMNS)
-    for item_attrs in reach_d_items:
-        reach_d_hydro_table.add_data(**item_attrs)
+    _put_all(reach_d_hydro_table, reach_d_items)
 
     # load node table (Version D with wse_sm fields) - limited to first 100 records for speed
     node_hydro_table = HydrocronTable(dynamo_db, constants.API_TEST_NODE_TABLE_NAME_D)
@@ -286,33 +315,25 @@ def hydrocron_dynamo_instance(request, dynamo_test_proc):
         TEST_SHAPEFILE_PATH_NODE_VERSION_D,
         obscure_data=False,
         columns=constants.NODE_DATA_COLUMNS)
-    for item_attrs in node_items[:100]:  # Limit to 100 records for test speed
-        node_hydro_table.add_data(**item_attrs)
+    _put_all(node_hydro_table, node_items[:100])
 
     # reach + node data: reaches with matching nodes (see TEST_SHAPEFILE_PATH_NODE_REACH_MATCH)
     reach_match_items = read_shapefile_cached(TEST_SHAPEFILE_PATH_REACH_TRACK, tuple(constants.REACH_DATA_COLUMNS))
-    for item_attrs in reach_match_items[:4]:  # reaches 71140100251 (row 0) and 71140300273 (row 2)
-        reach_hydro_table.add_data(**item_attrs)
+    _put_all(reach_hydro_table, reach_match_items[:4])
     node_match_items = read_shapefile_cached(TEST_SHAPEFILE_PATH_NODE_REACH_MATCH, tuple(constants.NODE_DATA_COLUMNS))
-    for item_attrs in node_match_items[:55] + node_match_items[134:190]:
-        node_2_hydro_table.add_data(**item_attrs)
+    _put_all(node_2_hydro_table, node_match_items[:55] + node_match_items[134:190])
 
     # 2.0 second pass (2024-09-15) for the same reaches and nodes
-    for item_attrs in read_shapefile_cached(TEST_SHAPEFILE_PATH_REACH_TRACK_PASS_2, tuple(constants.REACH_DATA_COLUMNS))[:4]:
-        reach_hydro_table.add_data(**item_attrs)
+    _put_all(reach_hydro_table, read_shapefile_cached(TEST_SHAPEFILE_PATH_REACH_TRACK_PASS_2, tuple(constants.REACH_DATA_COLUMNS))[:4])
     node_2_pass_2_items = read_shapefile_cached(TEST_SHAPEFILE_PATH_NODE_REACH_MATCH_PASS_2, tuple(constants.NODE_DATA_COLUMNS))
-    for item_attrs in node_2_pass_2_items[:55] + node_2_pass_2_items[134:190]:
-        node_2_hydro_table.add_data(**item_attrs)
+    _put_all(node_2_hydro_table, node_2_pass_2_items[:55] + node_2_pass_2_items[134:190])
     node_match_d_items = read_shapefile_cached(TEST_SHAPEFILE_PATH_NODE_REACH_MATCH_VERSION_D, tuple(constants.NODE_DATA_COLUMNS))
-    for item_attrs in node_match_d_items[:75]:  # reaches 57203000033 and 57203000041
-        node_hydro_table.add_data(**item_attrs)
+    _put_all(node_hydro_table, node_match_d_items[:75])
 
     # D second pass (2026-05-10) for the same reaches and nodes
-    for item_attrs in read_shapefile_cached(TEST_SHAPEFILE_PATH_REACH_VERSION_D_PASS_2, tuple(constants.REACH_DATA_COLUMNS)):
-        reach_d_hydro_table.add_data(**item_attrs)
+    _put_all(reach_d_hydro_table, read_shapefile_cached(TEST_SHAPEFILE_PATH_REACH_VERSION_D_PASS_2, tuple(constants.REACH_DATA_COLUMNS)))
     node_pass_2_items = read_shapefile_cached(TEST_SHAPEFILE_PATH_NODE_REACH_MATCH_VERSION_D_PASS_2, tuple(constants.NODE_DATA_COLUMNS))
-    for item_attrs in node_pass_2_items[:75]:  # reaches 57203000033 and 57203000041
-        node_hydro_table.add_data(**item_attrs)
+    _put_all(node_hydro_table, node_pass_2_items[:75])
 
     # load lake table (Version D with qual_f_b field)
     lake_d_hydro_table = HydrocronTable(dynamo_db, constants.API_TEST_PLAKE_TABLE_NAME_D)
@@ -320,13 +341,7 @@ def hydrocron_dynamo_instance(request, dynamo_test_proc):
         TEST_SHAPEFILE_PATH_LAKE_VERSION_D,
         obscure_data=False,
         columns=constants.PRIOR_LAKE_DATA_COLUMNS)
-    for item_attrs in lake_d_items[:10]:  # Limit to 10 records for test speed (target lake_id at index 0)
-        lake_d_hydro_table.add_data(**item_attrs)
-
-    try:
-        request.cls.dynamo_db = dynamo_db
-    except AttributeError:
-        pass
+    _put_all(lake_d_hydro_table, lake_d_items[:10])
 
     yield dynamo_db
     for table in dynamo_db.tables.all():  # pylint:disable=no-member
@@ -334,10 +349,17 @@ def hydrocron_dynamo_instance(request, dynamo_test_proc):
 
 
 @pytest.fixture()
-def hydrocron_dynamo_table(dynamo_db_resource):
+def hydrocron_dynamo_table(dynamo_test_proc):
     """
-    Create table for testing
+    Create table for testing (dropped afterwards; leaves the session-shared API tables alone)
     """
+    dynamo_db_resource = boto3.resource(
+        "dynamodb",
+        endpoint_url=f"http://{dynamo_test_proc.host}:{dynamo_test_proc.port}",
+        aws_access_key_id='fakeMyKeyId',
+        aws_secret_access_key='fakeSecretAccessKey',
+        region_name='us-west-2',
+    )
     dynamo_db_resource.create_table(
         TableName=DB_TEST_TABLE_NAME,
         AttributeDefinitions=[
@@ -368,10 +390,10 @@ def hydrocron_dynamo_table(dynamo_db_resource):
         obscure_data=False,
         columns=constants.REACH_DATA_COLUMNS)
 
-    for item_attrs in items:
-        hydro_table.add_data(**item_attrs)
+    _put_all(hydro_table, items)
 
-    return hydro_table
+    yield hydro_table
+    dynamo_db_resource.Table(DB_TEST_TABLE_NAME).delete()
 
 
 @pytest.fixture()
@@ -461,13 +483,22 @@ def track_ingest_dynamo_instance(request, dynamo_test_proc):
         region_name='us-west-2',
     )
     
-    # reach table
-    create_tables(
-        dynamo_db, 
-        constants.API_TEST_REACH_TABLE_NAME, 
-        'reach_id', 
-        ['reach_id', 'collection_shortname', 'collection_version', 'crid', 'cycle_id', 'pass_id', 'continent_id', 'ingest_time']
-    )
+    # reach table. This test uses the same table name as the session-shared API seed but with
+    # different data, so set the shared table aside (if it exists) and restore it on teardown.
+    reach_cols = ['reach_id', 'collection_shortname', 'collection_version', 'crid', 'cycle_id', 'pass_id', 'continent_id', 'ingest_time']
+    shared_reach_items = None
+    existing = [t.name for t in dynamo_db.tables.all()]  # pylint:disable=no-member
+    if constants.API_TEST_REACH_TABLE_NAME in existing:
+        shared = dynamo_db.Table(constants.API_TEST_REACH_TABLE_NAME)
+        shared_reach_items = []
+        scan = shared.scan()
+        shared_reach_items.extend(scan['Items'])
+        while 'LastEvaluatedKey' in scan:
+            scan = shared.scan(ExclusiveStartKey=scan['LastEvaluatedKey'])
+            shared_reach_items.extend(scan['Items'])
+        shared.delete()
+        shared.wait_until_not_exists()
+    create_tables(dynamo_db, constants.API_TEST_REACH_TABLE_NAME, 'reach_id', reach_cols)
     reach_hydro_table = HydrocronTable(dynamo_db, constants.API_TEST_REACH_TABLE_NAME)
     reach_items = swot_shp.read_shapefile(
         TEST_SHAPEFILE_PATH_REACH_TRACK,
@@ -553,9 +584,16 @@ def track_ingest_dynamo_instance(request, dynamo_test_proc):
         pass
 
     yield dynamo_db
-    for table in dynamo_db.tables.all():  # pylint:disable=no-member
-        table.delete()
-        
+    # Drop only what this fixture created; the other API test tables are shared for the whole session.
+    dynamo_db.Table(constants.TEST_REACH_TRACK_INGEST_TABLE_NAME).delete()
+    dynamo_db.Table(constants.API_TEST_REACH_TABLE_NAME).delete()
+    dynamo_db.Table(constants.API_TEST_REACH_TABLE_NAME).wait_until_not_exists()
+    if shared_reach_items is not None:
+        create_tables(dynamo_db, constants.API_TEST_REACH_TABLE_NAME, 'reach_id', reach_cols)
+        with dynamo_db.Table(constants.API_TEST_REACH_TABLE_NAME).batch_writer() as writer:
+            for item in shared_reach_items:
+                writer.put_item(Item=item)
+
 @pytest.fixture()
 def track_ingest_fixture(track_ingest_dynamo_instance, dynamo_test_proc, mock_ssm, mock_s3):
     os.environ['HYDROCRON_ENV'] = 'test'
