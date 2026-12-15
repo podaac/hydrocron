@@ -228,12 +228,15 @@ def test_reach_only_when_no_nodes(hydrocron_api):
     assert rows[0]['node_id'] == ''
 
 
-def test_nodes_only_when_no_reach(hydrocron_api):
+def test_nodes_only_when_no_reach(hydrocron_api, restore_items):
     """Nodes without reach rows are still returned."""
     from hydrocron.utils import connection, constants
 
     table = connection.dynamodb_resource.Table(constants.API_TEST_REACH_TABLE_NAME_D)
-    for item in table.query(KeyConditionExpression='reach_id = :r', ExpressionAttributeValues={':r': REACH_D})['Items']:
+    items = table.query(KeyConditionExpression='reach_id = :r', ExpressionAttributeValues={':r': REACH_D})['Items']
+    # the seeded tables are shared across the session: restore the deleted rows afterwards
+    restore_items(table, [{'reach_id': REACH_D, 'range_start_time': i['range_start_time']} for i in items])
+    for item in items:
         table.delete_item(Key={'reach_id': REACH_D, 'range_start_time': item['range_start_time']})
 
     result = _handler(_event())

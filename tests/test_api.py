@@ -1360,7 +1360,7 @@ def test_sos_fields_fill_value_when_missing_in_db(hydrocron_api):
             assert props[f'{field}_units'] == "m^3/s"
 
 
-def test_sos_fields_with_values(hydrocron_api):
+def test_sos_fields_with_values(hydrocron_api, restore_items):
     """Test that SOS fields return values when present via lambda handler."""
     import hydrocron.api.controllers.timeseries
     import hydrocron.utils.connection
@@ -1369,6 +1369,8 @@ def test_sos_fields_with_values(hydrocron_api):
     table = hydrocron.utils.connection.dynamodb_resource.Table(
         "hydrocron-swot-reach-table"
     )
+    # the seeded tables are shared across the session: restore this item afterwards
+    restore_items(table, [{"reach_id": "71224100223", "range_start_time": "2023-06-10T19:33:37Z"}])
     table.update_item(
         Key={"reach_id": "71224100223", "range_start_time": "2023-06-10T19:33:37Z"},
         UpdateExpression="SET sos_consensus_q = :cq, sos_sic4dvar_q = :sq, sos_lakeflow_q = :lq",
