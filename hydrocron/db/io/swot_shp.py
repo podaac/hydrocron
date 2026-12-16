@@ -75,7 +75,8 @@ def read_shapefile(filepath, obscure_data, columns, s3_resource=None):
         shp_file = convert_polygon_to_centerpoint(shp_file)
 
     if obscure_data:
-        numeric_columns = shp_file[columns].select_dtypes(include=[np.number]).columns
+        present_columns = [col for col in columns if col in shp_file.columns]
+        numeric_columns = shp_file[present_columns].select_dtypes(include=[np.number]).columns
 
         shp_file[numeric_columns] = np.where(
             (np.rint(shp_file[numeric_columns]) != -999) &
