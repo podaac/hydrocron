@@ -152,6 +152,7 @@ def test_success_log_line(hydrocron_api, caplog):  # pylint: disable=unused-argu
 
 
 RIVER_2_0 = 'SWOT_L2_HR_RiverSP_2.0'
+FIELDS_URL = 'https://podaac.github.io/hydrocron/user-guide/fields'
 RETIRED_FIELDS_MESSAGE = ('Version 2.0 reaches serve only SoS discharge, ID, time and SWORD fields. '
                           'Use collection_name=SWOT_L2_HR_RiverSP_D')
 
@@ -211,13 +212,14 @@ def test_retired_reach_fields_return_410(timeseries, monkeypatch, caplog, collec
 
 
 def test_unknown_and_retired_fields_return_400(timeseries, monkeypatch):
-    """An unknown field mixed with retired ones -> the usual 400 (unknown-field check wins)."""
+    """An unknown field mixed with retired ones -> a 400 that marks both (no 410 while a field is unknown)."""
     _no_db(timeseries, monkeypatch)
 
     with pytest.raises(timeseries.RequestError) as exc_info:
         timeseries.lambda_handler(_event(collection_name=RIVER_2_0, fields='reach_id,wse,not_a_field'), _Context())
 
-    assert str(exc_info.value) == '400: fields parameter should contain valid SWOT fields'
+    assert str(exc_info.value) == (f'400: Invalid fields for Reach in {RIVER_2_0}: wse (not served for Version 2.0; use '
+                                   f'SWOT_L2_HR_RiverSP_D), not_a_field (unknown). Valid fields: {FIELDS_URL}')
 
 
 @pytest.mark.parametrize('feature', ['Foo', 'node'])
@@ -228,27 +230,27 @@ def test_retired_collection_invalid_feature_returns_400(timeseries, monkeypatch,
     with pytest.raises(timeseries.RequestError) as exc_info:
         timeseries.lambda_handler(_event(collection_name='SWOT_L2_HR_LakeSP_2.0', feature=feature), _Context())
 
-    assert str(exc_info.value) == f'400: feature parameter should be Reach, Node, or PriorLake, not: {feature}'
+    assert str(exc_info.value) == f"400: feature '{feature}' is not valid. Use Reach, Node, or PriorLake (case-sensitive)."
 
 
-@pytest.mark.parametrize('collection_name, feature, kind', [
-    ('SWOT_L2_HR_LakeSP_2.0', 'Reach', 'Collection'),
-    ('SWOT_L2_HR_LakeSP_2.0', 'Node', 'Collection'),
-    ('SWOT_L2_HR_LakeSP_D', 'Reach', 'Collection'),
-    ('SWOT_L2_HR_LakeSP_prior_2.0', 'Node', 'Sub-collection'),
-    ('SWOT_L2_HR_RiverSP_node_2.0', 'Reach', 'Sub-collection'),
-    ('SWOT_L2_HR_RiverSP_reach_2.0', 'Node', 'Sub-collection'),
-    (RIVER_2_0, 'PriorLake', 'Collection'),
-    ('SWOT_L2_HR_RiverSP_D', 'PriorLake', 'Collection'),
+@pytest.mark.parametrize('collection_name, feature, use', [
+    ('SWOT_L2_HR_LakeSP_2.0', 'Reach', 'SWOT_L2_HR_RiverSP_D'),
+    ('SWOT_L2_HR_LakeSP_2.0', 'Node', 'SWOT_L2_HR_RiverSP_D'),
+    ('SWOT_L2_HR_LakeSP_D', 'Reach', 'SWOT_L2_HR_RiverSP_D'),
+    ('SWOT_L2_HR_LakeSP_prior_2.0', 'Node', 'SWOT_L2_HR_RiverSP_D'),
+    ('SWOT_L2_HR_RiverSP_node_2.0', 'Reach', 'SWOT_L2_HR_RiverSP_D'),
+    ('SWOT_L2_HR_RiverSP_reach_2.0', 'Node', 'SWOT_L2_HR_RiverSP_D'),
+    (RIVER_2_0, 'PriorLake', 'SWOT_L2_HR_LakeSP_D'),
+    ('SWOT_L2_HR_RiverSP_D', 'PriorLake', 'SWOT_L2_HR_LakeSP_D'),
 ])
-def test_collection_feature_mismatch_returns_400(timeseries, monkeypatch, collection_name, feature, kind):
-    """A collection / feature mismatch -> 400 before any 2.0 retirement 410, and before any DB call."""
+def test_collection_feature_mismatch_returns_400(timeseries, monkeypatch, collection_name, feature, use):
+    """A collection / feature mismatch -> 400 naming the collection to use, before any 2.0 retirement 410 or DB call."""
     db_calls = _no_db(timeseries, monkeypatch)
 
     with pytest.raises(timeseries.RequestError) as exc_info:
         timeseries.lambda_handler(_event(collection_name=collection_name, feature=feature, node_fields='node_id'), _Context())
 
-    assert str(exc_info.value) == f"400: {kind} '{collection_name}' is not valid for feature type '{feature}'."
+    assert str(exc_info.value) == f'400: {collection_name} has no {feature} data. Use collection_name={use}'
     assert not db_calls
 
 
@@ -285,3 +287,209 @@ def test_reach_2_0_fields_allowed(timeseries):
 def test_version_d_not_retired(timeseries, collection_name, feature, fields, node_fields):
     """Version D requests (and an empty 2.0 fields list) pass check_retired unchanged."""
     timeseries.check_retired(collection_name, feature, fields, node_fields)
+
+
+def _event_without(*names, **body):
+    """A request event with the named parameters removed."""
+    event = _event(**body)
+    for name in names:
+        del event['body'][name]
+    return event
+
+
+def _capture_query(timeseries, monkeypatch):
+    """Record timeseries_get's arguments and return an empty 200 (no DB)."""
+    calls = []
+
+    def capture(*args):
+        calls.append(args)
+        return {'http_code': '200 OK', 'response': 'reach_id\n'}, 0
+    monkeypatch.setattr(timeseries, 'timeseries_get', capture)
+    return calls
+
+
+VALIDATION_MESSAGES = [
+    ('missing', _event_without('start_time', 'end_time'), '400: Missing required parameters: start_time, end_time'),
+    ('missing_one', _event_without('fields'), '400: Missing required parameter: fields'),
+    ('did_you_mean_spelling', _event_without('start_time', start_date='2023-06-04T00:00:00Z'),
+     "400: Missing required parameter: start_time. Unknown parameter 'start_date': did you mean start_time?"),
+    ('did_you_mean_alias', _event_without('feature_id', 'end_time', 'output', reach_id='71224100223', end_date='x', format='csv'),
+     "400: Missing required parameters: feature_id, end_time. Unknown parameter 'reach_id': did you mean feature_id? "
+     "Unknown parameter 'end_date': did you mean end_time? Unknown parameter 'format': did you mean output?"),
+    ('feature', _event(feature='reach'), "400: feature 'reach' is not valid. Use Reach, Node, or PriorLake (case-sensitive)."),
+    ('collection_name', _event(collection_name='SWOT_L2_HR_RiverSP_C'),
+     "400: collection_name 'SWOT_L2_HR_RiverSP_C' is not valid. Valid: SWOT_L2_HR_RiverSP_D, SWOT_L2_HR_LakeSP_D, SWOT_L2_HR_RiverSP_2.0"),
+    ('mismatch', _event(collection_name='SWOT_L2_HR_LakeSP_D'), '400: SWOT_L2_HR_LakeSP_D has no Reach data. Use collection_name=SWOT_L2_HR_RiverSP_D'),
+    ('feature_id', _event(feature_id='7730001053 '), "400: feature_id '7730001053 ' must be digits only."),
+    ('start_time', _event(start_time='2024-01-01'), "400: start_time '2024-01-01' is not valid. Use YYYY-MM-DDTHH:MM:SSZ"),
+    ('end_time_plus', _event(end_time='2023-06-23T00:00:00 00:00'),
+     "400: end_time '2023-06-23T00:00:00 00:00' is not valid. Use YYYY-MM-DDTHH:MM:SSZ ('+' in a URL becomes a space: use Z or %2B.)"),
+    ('start_after_end', _event(start_time='2025-07-26T00:00:00Z', end_time='2025-07-20T00:00:00Z'),
+     '400: start_time 2025-07-26T00:00:00Z is after end_time 2025-07-20T00:00:00Z'),
+    ('output', _event(output='xml'), "400: output 'xml' is not valid. Use csv, geojson, or csv_file"),
+    ('compact', _event(compact='yes'), "400: compact 'yes' is not valid. Use true or false"),
+    ('fields', _event(fields='wse_x,node_id,sos_consensus_q,lake_id,wse_x'),
+     '400: Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: wse_x (unknown), node_id (Node field; use node_fields), '
+     f'sos_consensus_q (only in SWOT_L2_HR_RiverSP_2.0), lake_id (PriorLake field). Valid fields: {FIELDS_URL}'),
+    ('fields_no_unknown', _event(fields='reach_id,node_id'),
+     '400: Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: node_id (Node field; use node_fields).'),
+    ('fields_empty', _event(fields=' , '), '400: fields is empty. List fields, e.g. fields=reach_id,time_str,wse'),
+    ('node_fields', _event(node_fields='slope,wse_x'),
+     f'400: Invalid node_fields in SWOT_L2_HR_RiverSP_D: slope (Reach field; use fields), wse_x (unknown). Valid fields: {FIELDS_URL}'),
+    ('node_fields_sos', _event(node_fields='node_id,sos_consensus_q'),
+     '400: Invalid node_fields in SWOT_L2_HR_RiverSP_D: sos_consensus_q (Reach field, only in SWOT_L2_HR_RiverSP_2.0).'),
+    ('node_fields_empty', _event(node_fields=''), '400: node_fields is empty. List node fields, e.g. node_fields=node_id,time_str,wse'),
+    ('node_fields_feature', _event(feature='Node', feature_id='71224100220011', fields='node_id', node_fields='wse'),
+     '400: node_fields only works with feature=Reach (got feature=Node).'),
+    ('long_value', _event(feature_id='1' * 99 + 'abc'), f"400: feature_id '{'1' * 99}a...' must be digits only."),
+    ('long_field', _event(fields='x' * 120), f"400: Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: {'x' * 100}... (unknown). Valid fields: {FIELDS_URL}"),
+    ('start_time_overflow', _event(start_time='0001-01-01T00:00:00+01:00'),
+     "400: start_time '0001-01-01T00:00:00+01:00' is not valid. Use YYYY-MM-DDTHH:MM:SSZ"),
+    ('fields_empty_2_0', _event(collection_name='SWOT_L2_HR_RiverSP_2.0', fields=' , '),
+     '400: fields is empty. List fields, e.g. fields=reach_id,time_str,sos_consensus_q'),
+    ('fields_node_2_0', _event(collection_name='SWOT_L2_HR_RiverSP_2.0', fields='reach_id,node_id'),
+     '400: Invalid fields for Reach in SWOT_L2_HR_RiverSP_2.0: node_id (Node field; use node_fields with SWOT_L2_HR_RiverSP_D).'),
+]
+
+
+@pytest.mark.parametrize('event, message', [case[1:] for case in VALIDATION_MESSAGES], ids=[case[0] for case in VALIDATION_MESSAGES])
+def test_validation_messages(timeseries, monkeypatch, event, message):
+    """Each validation problem gets its own message, before any DB call."""
+    db_calls = _no_db(timeseries, monkeypatch)
+
+    with pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(event, _Context())
+
+    assert str(exc_info.value) == message
+    assert (exc_info.value.http_code, exc_info.value.code) == (400, 'BAD_REQUEST')
+    assert not db_calls
+
+
+def test_print_all_messages(timeseries):
+    """Print every validation message for review: pytest tests/test_api_errors.py -k print_all -s"""
+    events = [('empty', {'body': {}, 'headers': _event()['headers']})] + [case[:2] for case in VALIDATION_MESSAGES]
+    for name, event in events:
+        with pytest.raises(timeseries.RequestError) as exc_info:
+            timeseries.get_request_parameters(event, '*/*')
+        print(f'{name}: {exc_info.value}')
+
+
+def test_empty_request_returns_example(timeseries, caplog):
+    """No parameters at all -> a 400 with an example request and the docs link, logged as EMPTY_REQUEST."""
+    with caplog.at_level(logging.INFO), pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler({'body': {}, 'headers': _event()['headers']}, _Context())
+
+    assert str(exc_info.value) == ('400: No parameters given. Example: /timeseries?feature=Reach&feature_id=18180900091'
+                                   '&start_time=2024-01-12T00:00:00Z&end_time=2024-02-03T00:00:00Z&fields=reach_id,time_str,wse '
+                                   'Docs: https://podaac.github.io/hydrocron/')
+    assert _response_logs(caplog)[-1]['code'] == 'EMPTY_REQUEST'
+
+
+def test_several_problems_in_one_400(timeseries, monkeypatch):
+    """Missing parameter + bad date + bad fields -> one 400 listing all, in parameter order."""
+    _no_db(timeseries, monkeypatch)
+
+    with pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(_event_without('end_time', start_time='2024-01-01', fields='reach_id,wse_x'), _Context())
+
+    assert str(exc_info.value) == ("400: Missing required parameter: end_time | start_time '2024-01-01' is not valid. "
+                                   "Use YYYY-MM-DDTHH:MM:SSZ | Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: "
+                                   f"wse_x (unknown). Valid fields: {FIELDS_URL}")
+
+
+def test_dependent_checks_skipped(timeseries, monkeypatch):
+    """A bad feature skips the fields check (fields depend on it); independent checks still run."""
+    _no_db(timeseries, monkeypatch)
+
+    with pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(_event(feature='River', feature_id='12a', fields='wse_x'), _Context())
+
+    assert str(exc_info.value) == ("400: feature 'River' is not valid. Use Reach, Node, or PriorLake (case-sensitive). | "
+                                   "feature_id '12a' must be digits only.")
+
+
+@pytest.mark.parametrize('event, message', [
+    (_event_without('start_time', collection_name='SWOT_L2_HR_LakeSP_2.0', feature='PriorLake', feature_id='12a'),
+     '410: PriorLake data for SWOT_L2_HR_LakeSP_2.0 has been retired from Hydrocron. Use collection_name=SWOT_L2_HR_LakeSP_D'),
+    (_event_without('feature', 'fields', collection_name='SWOT_L2_HR_RiverSP_node_2.0'),
+     '410: Node data for SWOT_L2_HR_RiverSP_node_2.0 has been retired from Hydrocron. Use collection_name=SWOT_L2_HR_RiverSP_D'),
+    (_event_without('end_time', collection_name=RIVER_2_0, node_fields='node_id'),
+     '410: Node data for SWOT_L2_HR_RiverSP_2.0 has been retired from Hydrocron. Use collection_name=SWOT_L2_HR_RiverSP_D'),
+    (_event_without('end_time', collection_name=RIVER_2_0, fields='reach_id,wse'),
+     f'410: These fields are no longer served for {RIVER_2_0}: wse. ' + RETIRED_FIELDS_MESSAGE),
+], ids=['missing_and_bad_value', 'missing_feature_and_fields', 'node_fields', 'retired_field'])
+def test_retired_410_before_other_problems(timeseries, monkeypatch, event, message):
+    """Retired 2.0 data -> the 410 first, even with missing or bad parameters (they're checked again on Version D)."""
+    _no_db(timeseries, monkeypatch)
+
+    with pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(event, _Context())
+
+    assert _render(str(exc_info.value)) == message
+
+
+def test_retired_2_0_reach_without_retired_data_gets_400(timeseries, monkeypatch):
+    """A 2.0 reach request asking for nothing retired -> the usual 400 for its other problems."""
+    _no_db(timeseries, monkeypatch)
+
+    with pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(_event_without('end_time', collection_name=RIVER_2_0, fields='reach_id,time_str'), _Context())
+
+    assert str(exc_info.value) == '400: Missing required parameter: end_time'
+
+
+def test_no_hint_for_parameter_already_sent(timeseries, monkeypatch):
+    """An unknown name close to a parameter that was sent gets no hint."""
+    _no_db(timeseries, monkeypatch)
+
+    with pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(_event_without('end_time', start_date='x'), _Context())
+
+    assert str(exc_info.value) == '400: Missing required parameter: end_time'
+
+
+def test_unknown_parameter_ignored_on_valid_request(timeseries, monkeypatch):
+    """An unknown parameter on an otherwise valid request is still ignored (no new 400s for working clients)."""
+    calls = _capture_query(timeseries, monkeypatch)
+
+    timeseries.lambda_handler(_event(format='csv'), _Context())
+
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('start_time, end_time, expected', [
+    ('2025-07-20T00:00:00-07:00', '2025-07-21T00:00:00-07:00', ('2025-07-20T07:00:00Z', '2025-07-21T07:00:00Z')),
+    ('2025-07-20T00:00:00+00:00', '2025-07-21T00:00:00-00:00', ('2025-07-20T00:00:00Z', '2025-07-21T00:00:00Z')),
+    ('2025-07-20T05:30:00+0530', '2025-07-21T00:00:00Z', ('2025-07-20T00:00:00Z', '2025-07-21T00:00:00Z')),
+    ('2025-7-2T0:0:0Z', '2025-07-21T00:00:00Z', ('2025-07-02T00:00:00Z', '2025-07-21T00:00:00Z')),
+])
+def test_times_converted_to_utc(timeseries, monkeypatch, start_time, end_time, expected):
+    """Times with an offset are queried in UTC as ...Z, the stored range_start_time format (string compare)."""
+    calls = _capture_query(timeseries, monkeypatch)
+
+    timeseries.lambda_handler(_event(start_time=start_time, end_time=end_time), _Context())
+
+    assert calls[0][3:5] == expected
+
+
+def test_start_after_end_compared_in_utc(timeseries, monkeypatch):
+    """start_time after end_time is checked in UTC: 01:00-07:00 (08:00Z) is after 07:00Z."""
+    _no_db(timeseries, monkeypatch)
+
+    with pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(_event(start_time='2025-07-20T01:00:00-07:00', end_time='2025-07-20T07:00:00Z'), _Context())
+
+    assert str(exc_info.value) == '400: start_time 2025-07-20T08:00:00Z is after end_time 2025-07-20T07:00:00Z'
+
+
+def test_missing_body_logs_integration_problem(timeseries, caplog):
+    """An event without a body dict (bad template / direct invoke) logs one clear line and returns the usual 500."""
+    event = _event()
+    del event['body']
+
+    with caplog.at_level(logging.INFO), pytest.raises(timeseries.RequestError) as exc_info:
+        timeseries.lambda_handler(event, _Context())
+
+    assert exc_info.value.http_code == 500
+    assert 'Event has no body dict: API Gateway integration problem' in caplog.text
+    assert _response_logs(caplog)[-1]['code'] == 'INTERNAL_ERROR'

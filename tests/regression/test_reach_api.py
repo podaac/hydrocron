@@ -188,7 +188,7 @@ class TestReachSosFields:
         # Should return 400 error
         assert response.status_code == 400
         error_text = response.text
-        assert "SOS Discharge fields are not available for the SWOT vD collection" in error_text
+        assert "sos_consensus_q (only in SWOT_L2_HR_RiverSP_2.0)" in error_text
 
     def test_sos_fields_rejected_without_collection_name(self, api_client, stable_test_data):
         """Test that SOS fields return error when collection_name not specified (defaults to vD)."""
@@ -206,8 +206,7 @@ class TestReachSosFields:
         # Should return 400 error since default collection is D
         assert response.status_code == 400
         error_text = response.text
-        assert "SOS Discharge fields are not available for the SWOT vD collection" in error_text
-        assert "collection_name=SWOT_L2_HR_RiverSP_2.0" in error_text
+        assert "Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: sos_consensus_q (only in SWOT_L2_HR_RiverSP_2.0)" in error_text
 
 
 @pytest.mark.skip(reason="Discharge fields tests temporarily disabled")

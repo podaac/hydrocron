@@ -239,17 +239,6 @@ SHORTNAME = {
     "SWOT_L2_HR_LakeSP_prior_2.0": "SWOT_L2_HR_LakeSP_2.0",
 }
 
-# Maps sub-collection names to the api_feature_type they are valid for.
-# Used to reject requests where the sub-collection and feature type are inconsistent.
-SUBCOLLECTION_FEATURE_TYPE = {
-    "SWOT_L2_HR_RiverSP_reach_D": "Reach",
-    "SWOT_L2_HR_RiverSP_reach_2.0": "Reach",
-    "SWOT_L2_HR_RiverSP_node_D": "Node",
-    "SWOT_L2_HR_RiverSP_node_2.0": "Node",
-    "SWOT_L2_HR_LakeSP_prior_D": "PriorLake",
-    "SWOT_L2_HR_LakeSP_prior_2.0": "PriorLake",
-}
-
 COLLECTIONS_LIST = [
     "SWOT_L2_HR_RiverSP",
     "SWOT_L2_HR_RiverSP_reach",
@@ -346,10 +335,6 @@ NODE_DATA_COLUMNS = [
     'geoid_hght', 'solid_tide', 'load_tidef', 'load_tideg', 'pole_tide',
     'dry_trop_c', 'wet_trop_c', 'iono_c', 'xovr_cal_c'
 ]
-
-# Version D specific fields (not available in 2.0)
-NODE_VERSION_D_ONLY_FIELDS = ['wse_sm', 'wse_sm_u', 'wse_sm_q', 'wse_sm_q_b']
-PRIOR_LAKE_VERSION_D_ONLY_FIELDS = ['qual_f_b']
 
 # Fill value returned by the API for any column missing from a DynamoDB row.
 # Future work: remove all fill-value columns from the database to reduce storage size and cost.
@@ -479,3 +464,22 @@ PRIOR_LAKE_ALL_COLUMNS = [
     'crid', 'geometry', 'PLD_version', 'collection_shortname', 'collection_version',
     'granuleUR', 'ingest_time'
 ]
+
+# Valid fields per API feature type; checked in this order to name another type's field in a 400.
+FEATURE_COLUMNS = {
+    'Reach': REACH_ALL_COLUMNS,
+    'Node': NODE_ALL_COLUMNS,
+    'PriorLake': PRIOR_LAKE_ALL_COLUMNS
+}
+
+# Timeseries API query parameters.
+REQUIRED_PARAMETERS = ['feature', 'feature_id', 'start_time', 'end_time', 'fields']
+OPTIONAL_PARAMETERS = ['collection_name', 'output', 'compact', 'node_fields', 'filename']
+# Wrong parameter names -> the parameter meant, for the "did you mean" hint (names the spelling match misses).
+PARAMETER_ALIASES = {
+    'end_date': 'end_time',
+    'format': 'output',
+    'reach_id': 'feature_id',
+    'node_id': 'feature_id',
+    'lake_id': 'feature_id'
+}

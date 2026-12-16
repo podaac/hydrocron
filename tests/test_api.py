@@ -2,6 +2,7 @@
 Tests for API queries
 """
 import csv
+import datetime
 import os
 import pathlib
 
@@ -149,8 +150,47 @@ def test_timeseries_lambda_handler_csv(hydrocron_api):
         row_str = ""
         for row in csv_reader:
             row_str += f"{','.join(row)}\n"
-        
+
     assert result['results']['csv'] == row_str
+
+
+def test_timeseries_row_at_end_time_returned(hydrocron_api):
+    """
+    A row stored exactly at end_time is returned, with end_time in Z or as a UTC offset. Before the UTC fix,
+    times kept a numeric offset ('...+0000' for UTC, '...-0700' for -07:00), which sorts before the stored
+    '...Z', so the row at end_time was missed.
+    Parameters
+    ----------
+    hydrocron_api: Fixture ensuring the database is configured for the api
+    """
+
+    import hydrocron.api.controllers.timeseries
+
+    def query_times(start_time, end_time):
+        event = {
+            "body": {
+                "feature": "Reach",
+                "feature_id": "71224100223",
+                "start_time": start_time,
+                "end_time": end_time,
+                "output": "csv",
+                "collection_name": "SWOT_L2_HR_RiverSP_2.0",
+                "fields": "reach_id,range_start_time"
+            },
+            "headers": {
+                "User-Agent": "curl/8.4.0",
+                "X-Forwarded-For": "123.456.789.000"
+            }
+        }
+        result = hydrocron.api.controllers.timeseries.lambda_handler(event, "_")
+        return [row['range_start_time'] for row in csv.DictReader(result['results']['csv'].splitlines())]
+
+    last_time = max(query_times("2023-06-04T00:00:00Z", "2023-06-23T00:00:00Z"))
+    last = datetime.datetime.strptime(last_time, "%Y-%m-%dT%H:%M:%SZ")
+    last_minus_7 = (last - datetime.timedelta(hours=7)).strftime("%Y-%m-%dT%H:%M:%S") + "-07:00"
+
+    assert last_time in query_times("2023-06-04T00:00:00Z", last_time)
+    assert last_time in query_times("2023-06-04T00:00:00Z", last_minus_7)
 
 
 def test_timeseries_convert_to_df_lake(hydrocron_api):
@@ -275,7 +315,7 @@ def test_timeseries_lambda_handler_missing():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: This required parameter is missing: 'feature'" in str(e.value)
+    assert str(e.value).startswith("400: No parameters given. Example: /timeseries?feature=Reach&")
 
     event = {
         "body": {
@@ -293,7 +333,7 @@ def test_timeseries_lambda_handler_missing():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: This required parameter is missing: 'feature_id'" in str(e.value)
+    assert str(e.value) == "400: Missing required parameter: feature_id"
 
 
 def test_timeseries_lambda_handler_feature():
@@ -320,7 +360,7 @@ def test_timeseries_lambda_handler_feature():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: feature parameter should be Reach, Node, or PriorLake, not: River" in str(e.value)
+    assert str(e.value) == "400: feature 'River' is not valid. Use Reach, Node, or PriorLake (case-sensitive)."
 
 
 def test_timeseries_lambda_handler_feature_id():
@@ -347,12 +387,12 @@ def test_timeseries_lambda_handler_feature_id():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: feature_id cannot contain letters: 7122ff4100223" in str(e.value)
+    assert str(e.value) == "400: feature_id '7122ff4100223' must be digits only."
 
 
 def test_timeseries_lambda_handler_dates():
     """
-    Test the lambda handler for the timeseries endpoint for start_time and 
+    Test the lambda handler for the timeseries endpoint for start_time and
     end_time parameters
     """
     import hydrocron.api.controllers.timeseries
@@ -375,8 +415,7 @@ def test_timeseries_lambda_handler_dates():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-    assert "400: start_time and end_time parameters must conform to format: YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS-00:00" in str(
-        e.value)
+    assert str(e.value) == "400: start_time '2023/06/04T00:00:00Z' is not valid. Use YYYY-MM-DDTHH:MM:SSZ"
 
 
 def test_timeseries_lambda_handler_output():
@@ -403,7 +442,7 @@ def test_timeseries_lambda_handler_output():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: output parameter should be csv or geojson, not: txt" in str(e.value)
+    assert str(e.value) == "400: output 'txt' is not valid. Use csv, geojson, or csv_file"
 
 
 def test_timeseries_lambda_handler_fields():
@@ -430,7 +469,8 @@ def test_timeseries_lambda_handler_fields():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: fields parameter should contain valid SWOT fields" in str(e.value)
+    assert str(e.value) == ("400: Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: height (unknown). "
+                            "Valid fields: https://podaac.github.io/hydrocron/user-guide/fields")
 
 
 def test_timeseries_lambda_handler_not_found():
@@ -660,7 +700,7 @@ def test_timeseries_lambda_handler_missing_header():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: Issue encountered with request headers" in str(e.value)
+    assert str(e.value).startswith("400: Issue encountered with request header")
 
 
 def test_timeseries_lambda_handler_geojson_accept(hydrocron_api):
@@ -734,7 +774,7 @@ def test_timeseries_lambda_handler_csv_accept(hydrocron_api):
         row_str = ""
         for row in csv_reader:
             row_str += f"{','.join(row)}\n"
-        
+
     assert result == row_str
 
 
@@ -763,7 +803,7 @@ def test_timeseries_lambda_handler_geojson_accept_output():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "400: Invalid combination of Accept header and output request parameter" in str(e.value)
+    assert "400: Invalid combination of Accept header (application/geo+json) and output request parameter (geojson)" in str(e.value)
 
 
 def test_timeseries_lambda_handler_json_no_output(hydrocron_api):
@@ -859,7 +899,7 @@ def test_timeseries_lambda_handler_unsupported():
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as e:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-        assert "415: Unsupported media type in Accept request header: image/jpg." in str(e.value)
+    assert "415: Unsupported media type in Accept request header: image/jpg." in str(e.value)
 
 
 def test_timeseries_lambda_handler_reachid_not_found():
@@ -1040,33 +1080,30 @@ def test_is_fields_valid_wse_sm():
     os.environ['DEFAULT_COLLECTION_VERSION'] = 'D'
     import hydrocron.api.controllers.timeseries
 
-    # Test is_fields_valid accepts wse_sm for Node with Version D collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
+    # Test fields_problems accepts wse_sm for Node with Version D collection
+    # (2.0 node data is retired: 410 before the fields check)
+    assert not hydrocron.api.controllers.timeseries.fields_problems(
+        'fields',
         'Node',
         'node_id,time_str,wse_sm,wse_sm_u,wse_sm_q,wse_sm_q_b',
         'SWOT_L2_HR_RiverSP_D'
-    ) is True
-
-    # Test that wse_sm fields are NOT valid for Node with 2.0 collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'Node',
-        'node_id,time_str,wse_sm',
-        'SWOT_L2_HR_RiverSP_2.0'
-    ) is False
+    )
 
     # Test that wse_sm fields are NOT valid for Reach (Node-only fields)
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
+    assert hydrocron.api.controllers.timeseries.fields_problems(
+        'fields',
         'Reach',
         'reach_id,time_str,wse_sm',
         'SWOT_L2_HR_RiverSP_D'
-    ) is False
+    ) == ['Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: wse_sm (Node field; use node_fields).']
 
     # Test that wse_sm fields are NOT valid for PriorLake
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
+    assert hydrocron.api.controllers.timeseries.fields_problems(
+        'fields',
         'PriorLake',
         'lake_id,time_str,wse_sm',
         'SWOT_L2_HR_LakeSP_D'
-    ) is False
+    ) == ['Invalid fields for PriorLake in SWOT_L2_HR_LakeSP_D: wse_sm (Node field).']
 
 
 def test_is_fields_valid_qual_f_b():
@@ -1081,33 +1118,30 @@ def test_is_fields_valid_qual_f_b():
     os.environ['DEFAULT_COLLECTION_VERSION'] = 'D'
     import hydrocron.api.controllers.timeseries
 
-    # Test is_fields_valid accepts qual_f_b for PriorLake with Version D collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
+    # Test fields_problems accepts qual_f_b for PriorLake with Version D collection
+    # (2.0 lake data is retired: 410 before the fields check)
+    assert not hydrocron.api.controllers.timeseries.fields_problems(
+        'fields',
         'PriorLake',
         'lake_id,time_str,wse,qual_f_b',
         'SWOT_L2_HR_LakeSP_D'
-    ) is True
-
-    # Test that qual_f_b field is NOT valid for PriorLake with 2.0 collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'PriorLake',
-        'lake_id,time_str,wse,qual_f_b',
-        'SWOT_L2_HR_LakeSP_2.0'
-    ) is False
+    )
 
     # Test that qual_f_b field is NOT valid for Reach (PriorLake-only field)
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
+    assert hydrocron.api.controllers.timeseries.fields_problems(
+        'fields',
         'Reach',
         'reach_id,time_str,wse,qual_f_b',
         'SWOT_L2_HR_RiverSP_D'
-    ) is False
+    ) == ['Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: qual_f_b (PriorLake field).']
 
     # Test that qual_f_b field is NOT valid for Node
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
+    assert hydrocron.api.controllers.timeseries.fields_problems(
+        'fields',
         'Node',
         'node_id,time_str,wse,qual_f_b',
         'SWOT_L2_HR_RiverSP_D'
-    ) is False
+    ) == ['Invalid fields for Node in SWOT_L2_HR_RiverSP_D: qual_f_b (PriorLake field).']
 
 
 def test_timeseries_node_wse_sm_fields(hydrocron_api):
@@ -1263,63 +1297,35 @@ def test_timeseries_child_collection_feature_mismatch(hydrocron_api, collection_
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as exc_info:
         hydrocron.api.controllers.timeseries.lambda_handler(event, "_")
 
-    assert "Sub-collection" in str(exc_info.value)
-    assert collection_name in str(exc_info.value)
-    assert feature in str(exc_info.value)
+    use = 'SWOT_L2_HR_LakeSP_D' if feature == 'PriorLake' else 'SWOT_L2_HR_RiverSP_D'
+    assert str(exc_info.value) == f"400: {collection_name} has no {feature} data. Use collection_name={use}"
 
 
 def test_is_fields_valid_sos_reach(hydrocron_api):
     """Test that SOS discharge fields are valid for Reach 2.0 requests only."""
     import hydrocron.api.controllers.timeseries
 
+    fields_problems = hydrocron.api.controllers.timeseries.fields_problems
+
     # SOS fields should be valid for Reach with 2.0 collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
+    assert not fields_problems(
+        'fields',
         'Reach',
         'reach_id,time_str,sos_consensus_q,sos_hivdi_q,sos_metroman_q,sos_momma_q,sos_sad_q,sos_sic4dvar_q,sos_lakeflow_q,swot_discharge_reanalysis',
         'SWOT_L2_HR_RiverSP_2.0'
-    ) is True
+    )
 
     # SOS fields should NOT be valid for Reach with Version D collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'Reach',
-        'reach_id,time_str,sos_consensus_q',
-        'SWOT_L2_HR_RiverSP_D'
-    ) is False
+    assert fields_problems('fields', 'Reach', 'reach_id,time_str,sos_consensus_q', 'SWOT_L2_HR_RiverSP_D') == \
+        ['Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: sos_consensus_q (only in SWOT_L2_HR_RiverSP_2.0).']
 
     # swot_discharge_reanalysis should NOT be valid for Version D
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'Reach',
-        'reach_id,time_str,swot_discharge_reanalysis',
-        'SWOT_L2_HR_RiverSP_D'
-    ) is False
+    assert fields_problems('fields', 'Reach', 'reach_id,time_str,swot_discharge_reanalysis', 'SWOT_L2_HR_RiverSP_D')
 
-    # SOS fields should NOT be valid for Node with 2.0 collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'Node',
-        'node_id,time_str,sos_consensus_q',
-        'SWOT_L2_HR_RiverSP_2.0'
-    ) is False
-
-    # SOS fields should NOT be valid for Node with D collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'Node',
-        'node_id,time_str,sos_consensus_q',
-        'SWOT_L2_HR_RiverSP_D'
-    ) is False
-
-    # SOS fields should NOT be valid for PriorLake with 2.0 collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'PriorLake',
-        'lake_id,time_str,sos_consensus_q',
-        'SWOT_L2_HR_LakeSP_2.0'
-    ) is False
-
-    # SOS fields should NOT be valid for PriorLake with D collection
-    assert hydrocron.api.controllers.timeseries.is_fields_valid(
-        'PriorLake',
-        'lake_id,time_str,sos_consensus_q',
-        'SWOT_L2_HR_LakeSP_D'
-    ) is False
+    # SOS fields should NOT be valid for Node or PriorLake (Reach fields)
+    assert fields_problems('fields', 'Node', 'node_id,time_str,sos_consensus_q', 'SWOT_L2_HR_RiverSP_D') == \
+        ['Invalid fields for Node in SWOT_L2_HR_RiverSP_D: sos_consensus_q (Reach field).']
+    assert fields_problems('fields', 'PriorLake', 'lake_id,time_str,sos_consensus_q', 'SWOT_L2_HR_LakeSP_D')
 
 
 def test_sos_fields_fill_value_when_missing_in_db(hydrocron_api):
@@ -1478,8 +1484,8 @@ def test_sos_fields_error_message_without_collection_name(hydrocron_api):
     context = "_"
     with pytest.raises(hydrocron.api.controllers.timeseries.RequestError) as exc_info:
         hydrocron.api.controllers.timeseries.lambda_handler(event, context)
-    assert 'SOS Discharge fields are not available for the SWOT vD collection' in str(exc_info.value)
-    assert 'collection_name=SWOT_L2_HR_RiverSP_2.0' in str(exc_info.value)
+    assert str(exc_info.value) == ('400: Invalid fields for Reach in SWOT_L2_HR_RiverSP_D: '
+                                   'sos_consensus_q (only in SWOT_L2_HR_RiverSP_2.0).')
 
 
 def test_csv_file_output_returns_download_wrapper(hydrocron_api):

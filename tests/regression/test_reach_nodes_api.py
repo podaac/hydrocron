@@ -245,9 +245,9 @@ class TestReachNodesValidation:
     """Test node_fields validation errors"""
 
     @pytest.mark.parametrize("overrides, message", [
-        ({"feature": "Node", "feature_id": "18180900090011"}, "node_fields parameter is only valid when feature=Reach"),
-        ({"node_fields": ""}, "node_fields parameter should contain valid SWOT node fields"),
-        ({"node_fields": "node_id,not_a_field"}, "node_fields parameter should contain valid SWOT node fields"),
+        ({"feature": "Node", "feature_id": "18180900090011"}, "node_fields only works with feature=Reach (got feature=Node)."),
+        ({"node_fields": ""}, "node_fields is empty. List node fields"),
+        ({"node_fields": "node_id,not_a_field"}, "not_a_field (unknown)"),
     ], ids=["feature_node", "empty", "invalid_field"])
     def test_node_fields_rejected(self, api_client, stable_test_data, overrides, message):
         """Invalid node_fields requests return 400 with a clear message"""

@@ -88,7 +88,7 @@ Please see the [SWOT Product Description Document for the L2_HR_LakeSP Dataset](
 
 Start time of the time series in the form of YYYY-MM-DDTHH:MM:SSZ (e.g., 2023-08-04T00:00:00Z)
 
-The time can include a UTC offset which is specified in the form of &pm;HH:MM or &pm;HHMM so the entire time format can be: YYYY-MM-DDTHH:MM:SSZ&pm;HH:MM.
+Instead of `Z`, the time can end with a UTC offset in the form of &pm;HH:MM or &pm;HHMM (e.g., 2023-08-04T00:00:00-07:00). Hydrocron converts it to UTC.
 
 Please note you will need to encode offsets that use the `+` sign with `%2b` so that the parameters in the URL used to query the API passes the correct character to the API.
 
@@ -100,7 +100,7 @@ Example:
 
 End time of the time series in the form of YYYY-MM-DDTHH:MM:SSZ (e.g., 2024-01-25T00:00:00Z)
 
-The time can include a UTC offset which is specified in the form of &pm;HH:MM or &pm;HHMM so the entire time format can be: YYYY-MM-DDTHH:MM:SSZ&pm;HH:MM.
+Instead of `Z`, the time can end with a UTC offset in the form of &pm;HH:MM or &pm;HHMM (e.g., 2024-01-25T00:00:00-07:00). Hydrocron converts it to UTC.
 
 Please note you will need to encode offsets that use the `+` sign with `%2b` so that the parameters in the URL used to query the API passes the correct character to the API.
 
@@ -539,7 +539,7 @@ Example compact GeoJSON response for the same request with `Accept: application/
 | Code    | Reason                                                                                                                                                                      |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 200     | Request has succeeded and response has been returned to the user.                                                                                                           |
-| 400*    | 'Bad Request': This indicates that the end user entered the parameters incorrectly in their query or time series data could not be located for the feature ID. The API attempts to send a response as to which parameter was incorrect. |
+| 400*    | 'Bad Request': This indicates that the end user entered the parameters incorrectly in their query or time series data could not be located for the feature ID. The message lists every problem found and says how to fix each one. |
 | 410     | 'Gone': The requested Version 2.0 data has been retired: a Version 2.0 node or lake collection, `feature=Node` or [`node_fields`](#node_fields) with a Version 2.0 river collection, or a reach field that is not in the [Version 2.0 reach fields](#version-2-0-reach-fields). The message names the collection to use instead. |
 | 413     | 'Payload Too Large': The user attempted to retrieve a response that was too large. This is triggered for queries that exceed 6mb, and for [`node_fields`](#node_fields) requests where the reach has more than 25,000 node rows in the time range. |
 | 415     | 'Unsupported Media Type': The user sends an invalid `Accept` header.                                                                                                        |

@@ -67,14 +67,6 @@ class DynamoDataRepository:
         @return:
         """
 
-        # If a sub-collection name was provided, validate it matches the requested feature type.
-        if collection_name in constants.SUBCOLLECTION_FEATURE_TYPE:
-            expected_feature_type = constants.SUBCOLLECTION_FEATURE_TYPE[collection_name]
-            if feature_type != expected_feature_type:
-                raise ValueError(
-                    f"400: Sub-collection '{collection_name}' is not valid for feature type '{feature_type}'."
-                )
-
         table_info = get_table_info(collection_name, feature_type)
         if table_info is None:
             return {'Items': []}

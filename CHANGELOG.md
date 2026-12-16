@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
     - Test suite performance: the API test DynamoDB tables are created and seeded once per session instead of once per test (~10s per test of setup), and seeded with `batch_writer` instead of one `put_item` per item
     - Test suite: `hydrocron_dynamo_table` and the track-ingest fixture now only drop their own tables
+    - Issue 345 - Clearer 400 errors and time fixes:
+        - New 400 text: each lists every problem and how to fix it
+        - Empty request: example request + docs link; misspelled parameters: "did you mean" hint
+        - `start_time` after `end_time`: 400 (was 500)
+        - A row exactly at `end_time` is now returned (was always missed)
+        - UTC offsets (e.g. `-07:00`) are converted to UTC (were ignored)
+        - Authorizer logs a warning (masked key) for an unknown `x-hydrocron-key`
 ### Deprecated
 ### Removed
 ### Fixed

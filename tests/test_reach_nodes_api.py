@@ -254,12 +254,12 @@ def test_reach_and_nodes_not_found(hydrocron_api):
 
 
 @pytest.mark.parametrize("body,message", [
-    ({'feature': 'Node', 'feature_id': '57203000040011', 'fields': 'node_id,wse'}, 'node_fields parameter is only valid when feature=Reach'),
+    ({'feature': 'Node', 'feature_id': '57203000040011', 'fields': 'node_id,wse'}, 'node_fields only works with feature=Reach (got feature=Node).'),
     ({'feature': 'PriorLake', 'feature_id': '5160001832', 'fields': 'lake_id,wse', 'collection_name': 'SWOT_L2_HR_LakeSP_D'},
-     'node_fields parameter is only valid when feature=Reach'),
-    ({'node_fields': ''}, 'node_fields parameter should contain valid SWOT node fields'),
-    ({'node_fields': ' , '}, 'node_fields parameter should contain valid SWOT node fields'),
-    ({'node_fields': 'node_id,slope'}, 'node_fields parameter should contain valid SWOT node fields'),
+     'node_fields only works with feature=Reach (got feature=PriorLake).'),
+    ({'node_fields': ''}, 'node_fields is empty. List node fields, e.g. node_fields=node_id,time_str,wse'),
+    ({'node_fields': ' , '}, 'node_fields is empty. List node fields, e.g. node_fields=node_id,time_str,wse'),
+    ({'node_fields': 'node_id,slope'}, 'Invalid node_fields in SWOT_L2_HR_RiverSP_D: slope (Reach field; use fields).'),
 ])
 def test_reach_and_nodes_400(hydrocron_api, body, message):
     """Invalid node_fields requests are rejected with a 400."""

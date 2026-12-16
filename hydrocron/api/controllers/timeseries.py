@@ -5,6 +5,7 @@ Hydrocron API timeseries controller
 # pylint: disable=C0103
 # pylint: disable=C0302
 import datetime
+import difflib
 import json
 import logging
 import os
@@ -35,6 +36,15 @@ DEFAULT_RIVER_COLLECTION = os.environ['DEFAULT_RIVER_COLLECTION']
 DEFAULT_LAKE_COLLECTION = os.environ['DEFAULT_LAKE_COLLECTION']
 DEFAULT_COLLECTION_VERSION = os.environ['DEFAULT_COLLECTION_VERSION']
 ISSUES_URL = 'https://github.com/podaac/hydrocron/issues'
+DOCS_URL = 'https://podaac.github.io/hydrocron/'
+FIELDS_DOCS_URL = 'https://podaac.github.io/hydrocron/user-guide/fields'
+# A working request (Version D reach with OPS data in this range), shown in the 400 for a request with no parameters.
+EXAMPLE_REQUEST = ('/timeseries?feature=Reach&feature_id=18180900091&start_time=2024-01-12T00:00:00Z'
+                   '&end_time=2024-02-03T00:00:00Z&fields=reach_id,time_str,wse')
+# User values echoed in error messages are cut to this length.
+MAX_ECHO_LENGTH = 100
+# Separates the problems listed in one 400.
+PROBLEM_SEPARATOR = ' | '
 # AWS error codes that mean "busy, retry later" (503); any other AWS error is a 500.
 RETRYABLE_AWS_ERROR_CODES = ('ProvisionedThroughputExceededException', 'ThrottlingException', 'RequestLimitExceeded',
                              'InternalServerError', 'ServiceUnavailable')
@@ -87,49 +97,90 @@ def get_request_headers(event):
 def get_request_parameters(event, accept_header):
     """Return request parameters from event object.
 
+    All problems are listed in one 400; checks whose inputs are missing or bad are skipped. A request for
+    retired Version 2.0 data gets a 410 first (check_retired), even with other problems, unless the
+    feature / collection_name is bad. start_time and end_time are returned in UTC.
+
     :param event: Request data dictionary
     :type event: dict
+    :param accept_header: Accept request header
+    :type accept_header: str
 
     :rtype: dict
     """
 
-    parameters = {}
-    try:
-        parameters['feature'] = event['body']['feature']
-        parameters['feature_id'] = event['body']['feature_id']
-        parameters['start_time'] = event['body']['start_time']
-        parameters['end_time'] = event['body']['end_time']
-        parameters['output'] = 'default' if 'output' not in event['body'].keys() else event['body']['output']
-        parameters['fields'] = event['body']['fields']
-        parameters['compact'] = 'false' if 'compact' not in event['body'].keys() else event['body']['compact']
-        if accept_header == 'application/geo+json':   # Default is different for geo+json
-            parameters['compact'] = 'true' if 'compact' not in event['body'].keys() else event['body']['compact']
-        parameters['filename'] = '' if 'filename' not in event['body'].keys() else event['body']['filename']
-        parameters['collection_name'] = get_collection_name(event)
-    except KeyError as e:
-        raise RequestError(f'400: This required parameter is missing: {e}') from e
+    body = event['body']
+    if not body:
+        raise RequestError(f'400: No parameters given. Example: {EXAMPLE_REQUEST} Docs: {DOCS_URL}', 'EMPTY_REQUEST')
 
-    if not parameters['collection_name']:
-        raise RequestError(f'400: feature parameter should be Reach, Node, or PriorLake, not: {parameters["feature"]}')
+    missing = [name for name in constants.REQUIRED_PARAMETERS if name not in body]
+    collection_problems = validate_collection_and_feature(body.get('collection_name'), body.get('feature'))
+    problems = ([missing_parameters_message(body, missing)] if missing else []) + collection_problems
 
-    # remove spaces from fields list
-    parameters['fields'] = [field.strip() for field in parameters['fields'].split(',') if field.strip()]
-    parameters['fields'] = ','.join(parameters['fields'])
+    # Required parameters not sent are None
+    parameters = {
+        'feature': body.get('feature'),
+        'feature_id': body.get('feature_id'),
+        'start_time': body.get('start_time'),
+        'end_time': body.get('end_time'),
+        'output': body.get('output', 'default'),
+        'compact': body.get('compact', 'true' if accept_header == 'application/geo+json' else 'false'),   # Default is different for geo+json
+        'filename': body.get('filename', ''),
+        'collection_name': get_collection_name(event),
+        'fields': _clean_fields(body.get('fields')),
+        # node_fields (optional): its presence requests the reach's node data too
+        'node_fields': _clean_fields(body.get('node_fields'))
+    }
 
-    # node_fields (optional): its presence requests the reach's node data too
-    parameters['node_fields'] = event['body'].get('node_fields')
-    if parameters['node_fields'] is not None:
-        parameters['node_fields'] = ','.join(field.strip() for field in parameters['node_fields'].split(',') if field.strip())
+    # 410 before any 400 the user would fix first, except a bad feature / collection (the 410 names a replacement)
+    if not collection_problems:
+        check_retired(parameters['collection_name'], parameters['feature'], parameters['fields'] or '', parameters['node_fields'])
 
-    error_message = validate_parameters(parameters)
-    if error_message:
-        raise RequestError(error_message)
+    problems += validate_parameters(parameters, parameters['feature'] is not None and not collection_problems)
+    if problems:
+        raise RequestError('400: ' + PROBLEM_SEPARATOR.join(problems))
 
+    parameters['start_time'], parameters['end_time'] = sanitize_time(parameters['start_time'], parameters['end_time'])
     return parameters
 
 
+def _clean_fields(fields):
+    """Return a fields list without spaces or empty names (None if not sent)."""
+
+    if fields is None:
+        return None
+    return ','.join(field.strip() for field in fields.split(',') if field.strip())
+
+
+def missing_parameters_message(body, missing):
+    """Return the missing-parameters problem, with a did-you-mean hint for each unknown parameter name
+    that is close to a known one not sent (alias list first, then spelling).
+
+    :param body: Request parameters as sent
+    :type body: dict
+    :param missing: Required parameters not sent
+    :type missing: list of str
+
+    :rtype: str
+    """
+
+    noun = 'parameter' if len(missing) == 1 else 'parameters'
+    message = f'Missing required {noun}: {", ".join(missing)}'
+    known = constants.REQUIRED_PARAMETERS + constants.OPTIONAL_PARAMETERS
+    hints = []
+    for name in body:
+        if name in known:
+            continue
+        suggestion = constants.PARAMETER_ALIASES.get(name) or next(iter(difflib.get_close_matches(name, known, n=1, cutoff=0.8)), None)
+        if suggestion and suggestion not in body:
+            hints.append(f'Unknown parameter {quote_value(name)}: did you mean {suggestion}?')
+    if hints:
+        message = ' '.join([message + '.'] + hints)
+    return message
+
+
 def get_collection_name(event):
-    """Return request parameters from event object.
+    """Return the collection_name parameter, or the default collection for the feature if it wasn't sent.
 
     :param event: Request data dictionary
     :type event: dict
@@ -137,17 +188,46 @@ def get_collection_name(event):
     :rtype: str
     """
 
-    feature = event['body']['feature'].lower()
-    if 'collection_name' not in event['body'].keys():
-        if feature in ('reach', 'node'):
-            collection_name = f'{DEFAULT_RIVER_COLLECTION}_{DEFAULT_COLLECTION_VERSION}'
-        elif feature == 'priorlake':
-            collection_name = f'{DEFAULT_LAKE_COLLECTION}_{DEFAULT_COLLECTION_VERSION}'
-        else:
-            collection_name = ''
-    else:
-        collection_name = event['body']['collection_name']
-    return collection_name
+    if 'collection_name' in event['body']:
+        return event['body']['collection_name']
+    return default_collection(event['body'].get('feature'))
+
+
+def default_collection(feature):
+    """Return the default collection for a feature ('' for an invalid or missing feature).
+
+    :param feature: The type of feature, either 'Reach', 'Node', or 'PriorLake', or None
+    :type feature: str
+
+    :rtype: str
+    """
+
+    if feature in ('Reach', 'Node'):
+        return f'{DEFAULT_RIVER_COLLECTION}_{DEFAULT_COLLECTION_VERSION}'
+    if feature == 'PriorLake':
+        return f'{DEFAULT_LAKE_COLLECTION}_{DEFAULT_COLLECTION_VERSION}'
+    return ''
+
+
+def quote_value(value):
+    """Return a user value for an error message: quoted, cut to MAX_ECHO_LENGTH characters.
+
+    :param value: Value sent by the user
+    :type value: str
+
+    :rtype: str
+    """
+
+    return f"'{_cut_value(value)}'"
+
+
+def _cut_value(value):
+    """Return a user value as text, cut to MAX_ECHO_LENGTH characters."""
+
+    text = str(value)
+    if len(text) > MAX_ECHO_LENGTH:
+        text = text[:MAX_ECHO_LENGTH] + '...'
+    return text
 
 
 def get_return_type(accept_header, output):
@@ -189,102 +269,205 @@ def get_return_type(accept_header, output):
     return return_type, output
 
 
-def validate_parameters(parameters):
+def validate_parameters(parameters, check_fields):
     """
-    Determine if all parameters are present and in the correct format. Return 400
-    Bad Request if any errors are found alongside 0 hits.
-    Checks collection and feature first; then raises a 410 RequestError if the request asks for retired
-    Version 2.0 data (check_retired); then checks the rest.
+    Return the problems with the parameter values sent (empty list if none), in parameter order.
+    Parameters not sent (None) are skipped.
 
     :param parameters: Dictionary of query parameters
     :type parameters: dict
+    :param check_fields: True if feature and collection_name are valid, so fields and node_fields can be checked
+    :type check_fields: bool
+
+    :rtype: list of str
+    """
+
+    problems = []
+    if parameters['feature_id'] is not None and not parameters['feature_id'].isdigit():
+        problems.append(f'feature_id {quote_value(parameters["feature_id"])} must be digits only.')
+
+    problems += date_problems(parameters['start_time'], parameters['end_time'])
+
+    if parameters['output'] not in ('csv', 'geojson', 'csv_file', 'default'):
+        problems.append(f'output {quote_value(parameters["output"])} is not valid. Use csv, geojson, or csv_file')
+
+    if check_fields and parameters['fields'] is not None:
+        problems += fields_problems('fields', parameters['feature'], parameters['fields'], parameters['collection_name'])
+
+    if check_fields and parameters['node_fields'] is not None:
+        if parameters['feature'] != 'Reach':
+            problems.append(f'node_fields only works with feature=Reach (got feature={parameters["feature"]}).')
+        else:
+            problems += fields_problems('node_fields', 'Node', parameters['node_fields'], parameters['collection_name'])
+
+    if parameters['compact'] not in ('true', 'false'):
+        problems.append(f'compact {quote_value(parameters["compact"])} is not valid. Use true or false')
+
+    return problems
+
+
+def date_problems(start_time, end_time):
+    """
+    Return the problems with start_time and end_time: each invalid one, else start_time after end_time (in UTC).
+    A time not sent (None) is skipped.
+
+    :param start_time: Start time of the timeseries, or None
+    :type start_time: str
+    :param end_time: End time of the timeseries, or None
+    :type end_time: str
+
+    :rtype: list of str
+    """
+
+    problems = []
+    for name, value in (('start_time', start_time), ('end_time', end_time)):
+        if value is not None and not is_date_valid(value):
+            problem = f'{name} {quote_value(value)} is not valid. Use YYYY-MM-DDTHH:MM:SSZ'
+            if ' ' in value:
+                problem += " ('+' in a URL becomes a space: use Z or %2B.)"
+            problems.append(problem)
+
+    if not problems and start_time is not None and end_time is not None:
+        start_utc, end_utc = sanitize_time(start_time, end_time)
+        if start_utc > end_utc:
+            problems.append(f'start_time {start_utc} is after end_time {end_utc}')
+
+    return problems
+
+
+def fields_problems(parameter, feature, fields, collection_name):
+    """
+    Return the problem with a fields or node_fields list as a one-item list (empty list if valid):
+    empty, or each invalid field with its reason, plus the fields docs link if any field is unknown.
+
+    :param parameter: 'fields' or 'node_fields'
+    :type parameter: str
+    :param feature: The type of feature the fields are for, either 'Reach', 'Node', or 'PriorLake'
+    :type feature: str
+    :param fields: List of requested columns
+    :type fields: str
+    :param collection_name: Name of collection being queried
+    :type collection_name: str
+
+    :rtype: list of str
+    """
+
+    if not fields:
+        id_field = {'Reach': 'reach_id', 'Node': 'node_id', 'PriorLake': 'lake_id'}[feature]
+        noun = 'node fields' if parameter == 'node_fields' else 'fields'
+        # Version 2.0 reaches don't serve wse (it would get a 410)
+        example = 'sos_consensus_q' if collection_name in constants.REACH_2_0_COLLECTIONS else 'wse'
+        return [f'{parameter} is empty. List {noun}, e.g. {parameter}={id_field},time_str,{example}']
+
+    invalid = []
+    for field in dict.fromkeys(fields.split(',')):
+        reason = field_problem(parameter, feature, field, collection_name)
+        if reason:
+            invalid.append(f'{_cut_value(field)} ({reason})')
+    if not invalid:
+        return []
+
+    where = f'for {feature} in' if parameter == 'fields' else 'in'
+    problem = f'Invalid {parameter} {where} {collection_name}: {", ".join(invalid)}.'
+    if any(item.endswith('(unknown)') for item in invalid):
+        problem += f' Valid fields: {FIELDS_DOCS_URL}'
+    return [problem]
+
+
+def field_problem(parameter, feature, field, collection_name):
+    """
+    Return why a requested field is invalid ('' if valid): unknown, a field of another feature type,
+    only in Version 2.0 (SoS Discharge), or not served for Version 2.0 reaches.
+
+    :param parameter: 'fields' or 'node_fields'
+    :type parameter: str
+    :param feature: The type of feature the field is for, either 'Reach', 'Node', or 'PriorLake'
+    :type feature: str
+    :param field: Requested column
+    :type field: str
+    :param collection_name: Name of collection being queried
+    :type collection_name: str
 
     :rtype: str
     """
 
-    error_message = validate_collection_and_feature(parameters['collection_name'], parameters['feature'])
-    if error_message:
-        return error_message
+    reason = ''
+    if field not in constants.FEATURE_COLUMNS[feature]:
+        other = next((name for name, columns in constants.FEATURE_COLUMNS.items() if name != feature and field in columns), None)
+        if other is None:
+            reason = 'unknown'
+        elif parameter == 'fields' and feature == 'Reach' and other == 'Node':
+            reason = 'Node field; use node_fields'
+            if collection_name in constants.REACH_2_0_COLLECTIONS:
+                reason += f' with {constants.RETIRED_RIVER_REPLACEMENT}'  # 2.0 node data is retired (410)
+        elif parameter == 'node_fields' and other == 'Reach':
+            reason = 'Reach field; use fields'
+            if collection_name.endswith('_D') and field in constants.REACH_VERSION_2_0_ONLY_FIELDS:
+                reason = f'Reach field, only in {constants.REACH_2_0_COLLECTIONS[0]}'  # SoS: fields would fail too
+        else:
+            reason = f'{other} field'
 
-    check_retired(parameters['collection_name'], parameters['feature'], parameters['fields'], parameters.get('node_fields'))
+    elif feature == 'Reach' and collection_name.endswith('_D') and field in constants.REACH_VERSION_2_0_ONLY_FIELDS:
+        reason = f'only in {constants.REACH_2_0_COLLECTIONS[0]}'
 
-    if not parameters['feature_id'].isdigit():
-        error_message = f'400: feature_id cannot contain letters: {parameters["feature_id"]}'
+    elif feature == 'Reach' and collection_name in constants.REACH_2_0_COLLECTIONS and field not in constants.REACH_2_0_FIELDS:
+        reason = f'not served for Version 2.0; use {constants.RETIRED_RIVER_REPLACEMENT}'
 
-    elif not is_date_valid(parameters['start_time']) or not is_date_valid(parameters['end_time']):
-        error_message = ('400: start_time and end_time parameters must conform '
-                         'to format: YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS-00:00')
-
-    elif parameters['output'] not in ('csv', 'geojson', 'csv_file', 'default'):
-        error_message = f'400: output parameter should be csv, geojson, or csv_file, not: {parameters["output"]}'
-
-    elif parameters['feature'] == 'Reach' and parameters['collection_name'].endswith('_D') and \
-            any(f in constants.REACH_VERSION_2_0_ONLY_FIELDS for f in parameters['fields'].split(',')):
-        error_message = ('400: SOS Discharge fields are not available for the SWOT vD collection at this time. '
-                         'If wishing to request SOS Discharge fields corresponding to SWOT v2.0, '
-                         'please specify collection_name=SWOT_L2_HR_RiverSP_2.0 in your request.')
-
-    elif not is_fields_valid(parameters['feature'], parameters['fields'], parameters['collection_name']):
-        error_message = '400: fields parameter should contain valid SWOT fields'
-
-    elif parameters.get('node_fields') is not None and parameters['feature'] != 'Reach':
-        error_message = '400: node_fields parameter is only valid when feature=Reach'
-
-    elif parameters.get('node_fields') is not None and \
-            (not parameters['node_fields'] or not is_fields_valid('Node', parameters['node_fields'], parameters['collection_name'])):
-        error_message = '400: node_fields parameter should contain valid SWOT node fields'
-
-    elif parameters['compact'] not in ('true', 'false'):
-        error_message = f'400: compact parameter should be true or false, not {parameters["compact"]}'
-
-    else:
-        parameters['start_time'], parameters['end_time'] = sanitize_time(parameters['start_time'], parameters['end_time'])
-
-    return error_message
+    return reason
 
 
 def validate_collection_and_feature(collection_name, feature):
     """
-    Return a 400 error message if the collection name or feature is invalid, or the feature doesn't belong to the
-    collection (e.g. a lake collection with feature=Reach); else ''.
+    Return the problems with the feature and collection_name parameters (empty list if valid): an invalid
+    feature, an invalid collection name, or a feature the collection doesn't hold (e.g. a lake collection
+    with feature=Reach). None means not sent: a missing feature is reported with the other missing
+    parameters; a missing collection_name means the feature's default collection.
 
-    :param collection_name: Name of collection being queried
+    :param collection_name: Name of collection being queried, or None
     :type collection_name: str
-    :param feature: The type of feature, either 'Reach', 'Node', or 'PriorLake'
+    :param feature: The type of feature, either 'Reach', 'Node', or 'PriorLake', or None
     :type feature: str
 
-    :rtype: str
+    :rtype: list of str
     """
+
+    problems = []
+    feature_valid = feature in ('Reach', 'Node', 'PriorLake')
+    if feature is not None and not feature_valid:
+        problems.append(f'feature {quote_value(feature)} is not valid. Use Reach, Node, or PriorLake (case-sensitive).')
+
+    if collection_name is None:
+        return problems
 
     collections_list = []
     for version in constants.CURRENT_VERSION_LIST:
         collections_list.extend([f"{collection}_{version}" for collection in constants.COLLECTIONS_LIST])
 
     if collection_name not in collections_list:
-        return f'400: collection_name parameter should be one of the following: {", ".join(collections_list)}'
+        # Main collections only, newest version first; retired ones are still accepted (410) but not listed
+        valid = [f'{collection}_{version}' for version in reversed(constants.CURRENT_VERSION_LIST)
+                 for collection in (DEFAULT_RIVER_COLLECTION, DEFAULT_LAKE_COLLECTION)
+                 if f'{collection}_{version}' not in constants.RETIRED_COLLECTIONS]
+        problems.append(f'collection_name {quote_value(collection_name)} is not valid. Valid: {", ".join(valid)}')
 
-    if feature not in ('Node', 'Reach', 'PriorLake'):
-        return f'400: feature parameter should be Reach, Node, or PriorLake, not: {feature}'
+    elif feature_valid and feature not in constants.COLLECTION_FEATURES[collection_name.rsplit('_', 1)[0]]:
+        problems.append(f'{collection_name} has no {feature} data. Use collection_name={default_collection(feature)}')
 
-    if feature not in constants.COLLECTION_FEATURES[collection_name.rsplit('_', 1)[0]]:
-        kind = 'Sub-collection' if collection_name in constants.SUBCOLLECTION_FEATURE_TYPE else 'Collection'
-        return f"400: {kind} '{collection_name}' is not valid for feature type '{feature}'."
-
-    return ''
+    return problems
 
 
 def check_retired(collection_name, feature, fields, node_fields):
     """
     Raise a 410 RequestError if the request asks for retired Version 2.0 data: a lake or node collection,
     feature=Node or node_fields on a 2.0 river collection, or reach fields not in REACH_2_0_FIELDS.
-    Expects a valid collection + feature pair (validate_collection_and_feature). Unknown fields skip the field
-    check, so the request gets the usual 400. Runs before any DB call.
+    Expects a valid collection + feature pair (validate_collection_and_feature); feature may be None (not sent).
+    Unknown fields (or no fields) skip the field check, so the request gets the usual 400. Runs before any DB call.
 
     :param collection_name: Name of collection being queried
     :type collection_name: str
-    :param feature: The type of feature, either 'Reach', 'Node', or 'PriorLake'
+    :param feature: The type of feature, either 'Reach', 'Node', or 'PriorLake', or None
     :type feature: str
-    :param fields: List of requested columns
+    :param fields: List of requested columns ('' if not sent)
     :type fields: str
     :param node_fields: List of requested node columns, or None
     :type node_fields: str
@@ -312,7 +495,8 @@ def check_retired(collection_name, feature, fields, node_fields):
 
 def is_date_valid(query_date):
     """
-    Check if the query date conforms to the correct format.
+    Check if the query date conforms to the correct format and converts to UTC (a year-1 or year-9999
+    time with an offset can overflow).
 
     :param query_date: Start or end time of the timeseries
     :type query_date: str
@@ -321,66 +505,16 @@ def is_date_valid(query_date):
     """
 
     try:
-        datetime.datetime.strptime(query_date, "%Y-%m-%dT%H:%M:%S%z")
+        datetime.datetime.strptime(query_date, "%Y-%m-%dT%H:%M:%S%z").astimezone(datetime.timezone.utc)
         return True
-    except ValueError:
+    except (ValueError, OverflowError):
         return False
-
-
-def is_fields_valid(feature, fields, collection_name):
-    """
-    Check if fields are present in either the reach or node list of columns
-
-    :param feature: The type of feature, either 'Reach', 'Node', or 'PriorLake'
-    :type feature: str
-
-    :param fields: List of requested columns
-    :type fields: str
-
-    :param collection_name: Name of collection being queried
-    :type collection_name: str
-
-    :rtype: bool
-    """
-
-    fields_list = fields.split(',')
-
-    # First check if all fields are valid for the feature type
-    if feature == 'Reach':
-        columns = constants.REACH_ALL_COLUMNS
-    elif feature == 'Node':
-        columns = constants.NODE_ALL_COLUMNS
-    elif feature == 'PriorLake':
-        columns = constants.PRIOR_LAKE_ALL_COLUMNS
-    else:
-        columns = []
-
-    if not all(field in columns for field in fields_list):
-        return False
-
-    # For Node feature, check if Version D only fields are being requested with 2.0 collection
-    if feature == 'Node' and collection_name.endswith('_2.0'):
-        # Check if any requested fields are Version D only
-        if any(field in constants.NODE_VERSION_D_ONLY_FIELDS for field in fields_list):
-            return False
-
-    # For PriorLake feature, check if Version D only fields are being requested with 2.0 collection
-    if feature == 'PriorLake' and collection_name.endswith('_2.0'):
-        # Check if any requested fields are Version D only
-        if any(field in constants.PRIOR_LAKE_VERSION_D_ONLY_FIELDS for field in fields_list):
-            return False
-
-    # For Reach feature, check if 2.0-only fields are being requested with Version D collection
-    if feature == 'Reach' and collection_name.endswith('_D'):
-        if any(field in constants.REACH_VERSION_2_0_ONLY_FIELDS for field in fields_list):
-            return False
-
-    return True
 
 
 def sanitize_time(start_time, end_time):
     """
-    Return formatted string to handle cases where request includes non-padded numbers
+    Return the times in UTC as YYYY-MM-DDTHH:MM:SSZ, the format stored in range_start_time (compared as
+    strings). Also pads non-padded numbers.
 
     :param start_time: Start time of the timeseries
     :type start_time: str
@@ -390,8 +524,8 @@ def sanitize_time(start_time, end_time):
     :rtype: str, str
     """
 
-    start_time = datetime.datetime.strptime(start_time, "%Y-%m-%dT%H:%M:%S%z").strftime("%Y-%m-%dT%H:%M:%S%z")
-    end_time = datetime.datetime.strptime(end_time, "%Y-%m-%dT%H:%M:%S%z").strftime("%Y-%m-%dT%H:%M:%S%z")
+    start_time = datetime.datetime.strptime(start_time, "%Y-%m-%dT%H:%M:%S%z").astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_time = datetime.datetime.strptime(end_time, "%Y-%m-%dT%H:%M:%S%z").astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return start_time, end_time
 
 
@@ -447,12 +581,7 @@ def timeseries_get(collection_name, feature, feature_id, start_time, end_time, o
     hits = 0
 
     data_repository = DynamoDataRepository(connection.dynamodb_resource)
-    try:
-        results = data_repository.get_series_by_feature_id(collection_name, feature, feature_id, start_time, end_time)
-    except ValueError as e:
-        data['http_code'] = '400 Bad Request'
-        data['error_message'] = str(e)
-        return data, hits
+    results = data_repository.get_series_by_feature_id(collection_name, feature, feature_id, start_time, end_time)
 
     if len(results['Items']) == 0:
         data['http_code'] = '400 Bad Request'
@@ -512,13 +641,7 @@ def timeseries_get_reach_and_nodes(collection_name, reach_id, start_time, end_ti
         # in the next invocation (and the boto3 resource it uses isn't thread-safe).
         wait([reach_future])
 
-    try:
-        reach_items = reach_future.result()['Items']
-    except ValueError as e:
-        data['http_code'] = '400 Bad Request'
-        data['error_message'] = str(e)
-        return data, hits
-
+    reach_items = reach_future.result()['Items']
     node_items = data_repository.get_node_series(collection_name, node_ids, start_time, end_time, build_node_projection(node_fields))
     logging.info('reach_and_nodes: %s', json.dumps(
         {'reach_id': reach_id, 'reach_rows': len(reach_items), 'nodes': len(node_ids),
@@ -937,8 +1060,12 @@ def lambda_handler(event, context):
     start = time.time()
     request_info = {'collection': None, 'feature': None}
 
-    logging.info('headers: %s', json.dumps(event['headers']))
-    logging.info('request: %s', json.dumps(event['body']))
+    # API Gateway's mapping template always sends a body dict (users send query parameters, not a body), so a
+    # missing one is an integration problem (bad template or direct invoke): log it; it becomes the usual 500.
+    if not isinstance(event.get('body'), dict):
+        logging.error('Event has no body dict: API Gateway integration problem')
+    logging.info('headers: %s', json.dumps(event.get('headers')))
+    logging.info('request: %s', json.dumps(event.get('body')))
 
     try:
         return handle_request(event, start, request_info)

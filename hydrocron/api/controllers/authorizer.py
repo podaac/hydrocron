@@ -33,11 +33,19 @@ def authorization_handler(event, context):
         logging.info("Created policy for truster partner.")
 
     else:
+        if api_key_trusted:
+            logging.warning("Unknown x-hydrocron-key %s; using the default user.", mask_key(api_key_trusted))
         response_policy = create_policy("default_user", "Allow", event["methodArn"], STORED_API_KEY_DEFAULT)
         logging.info("Created policy for default user.")
 
     logging.info("Response: %s", response_policy)
     return json.loads(response_policy)
+
+
+def mask_key(api_key):
+    """Return an API key for logs: only its last 4 characters, and only if the key is longer than 8."""
+
+    return f"****{api_key[-4:]}" if len(api_key) > 8 else "****"
 
 
 def create_policy(principle_id, effect, method_arn, api_key=""):

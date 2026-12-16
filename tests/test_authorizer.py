@@ -91,5 +91,33 @@ class TestAuthorizer(unittest.TestCase):
             },
             "usageIdentifierKey": "def456"
         }
-        
+
         self.assertEqual(result, expected_policy)
+
+    def test_authorizer_lambda_handler_unknown_key(self):
+        """
+        Test that an unknown x-hydrocron-key gets the default user and a warning with only the key's last 4 characters.
+        """
+        import hydrocron.api.controllers.authorizer
+
+        test_event = (pathlib.Path(os.path.dirname(os.path.realpath(__file__)))
+                    .joinpath('test_data').joinpath('api_authorizer_default.json'))
+        with open(test_event) as jf:
+            event = json.load(jf)
+        event["headers"] = {"x-hydrocron-key": "old-partner-key-9876"}
+
+        with self.assertLogs(level="WARNING") as logs:
+            result = hydrocron.api.controllers.authorizer.authorization_handler(event, "_")
+
+        self.assertEqual(result["principalId"], "default_user")
+        self.assertEqual(result["usageIdentifierKey"], "abc123")
+        self.assertEqual(logs.output, ["WARNING:root:Unknown x-hydrocron-key ****9876; using the default user."])
+
+    def test_mask_key(self):
+        """
+        Test that short keys are fully masked.
+        """
+        import hydrocron.api.controllers.authorizer
+
+        self.assertEqual(hydrocron.api.controllers.authorizer.mask_key("old-partner-key-9876"), "****9876")
+        self.assertEqual(hydrocron.api.controllers.authorizer.mask_key("short"), "****")

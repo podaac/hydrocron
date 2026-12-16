@@ -185,8 +185,9 @@ class TestInvalidParameterValues:
             "fields": "reach_id,time_str,wse"
         })
 
-        # Should return 500 Internal Server Error
-        assert response.status_code == 500
+        # 400 naming both times (was a 500 before issue 345)
+        assert response.status_code == 400
+        assert f"start_time {reach_data['end_time']} is after end_time {reach_data['start_time']}" in response.text
 
     def test_invalid_field_name(self, api_client, stable_test_data):
         """Test invalid field name returns 400"""
